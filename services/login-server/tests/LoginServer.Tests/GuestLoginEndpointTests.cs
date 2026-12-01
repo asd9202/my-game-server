@@ -21,6 +21,7 @@ public sealed class GuestLoginEndpointTests(LoginServerFactory factory) : IClass
     private const string PermitLimitKey = $"{LoginRateLimitOptions.SectionName}:{nameof(LoginRateLimitOptions.PermitLimit)}";
     private const string ForwardedEnabledKey = $"{ForwardedHeadersSettings.SectionName}:{nameof(ForwardedHeadersSettings.Enabled)}";
     private const string ForwardedNetworkKey = $"{ForwardedHeadersSettings.SectionName}:{nameof(ForwardedHeadersSettings.KnownNetworks)}:0";
+    private const string ForwardLimitKey = $"{ForwardedHeadersSettings.SectionName}:{nameof(ForwardedHeadersSettings.ForwardLimit)}";
     private const string ForwardedForHeader = "X-Forwarded-For";
 
     // 테스트 서버가 받는 연결의 출발지(프록시 역할). 문서·테스트용 사설 대역만 쓴다.
@@ -107,6 +108,23 @@ public sealed class GuestLoginEndpointTests(LoginServerFactory factory) : IClass
     }
 
     [Fact]
+    public async Task TwoTrustedProxyHops_WithForwardLimit2_RestoresOriginalClient()
+    {
+        // 클라이언트 → 중간 프록시(10.1.1.1) → 앞단 프록시(10.0.0.1) → 앱. 두 프록시 모두 10.0.0.0/8에 속한다.
+        await using var proxied = CreateBehindProxy(trustedNetwork: "10.0.0.0/8", forwardLimit: 2);
+        using var client = proxied.CreateClient();
+
+        using var clientA1 = await PostFromAsync(client, "203.0.113.1, 10.1.1.1");
+        using var clientB1 = await PostFromAsync(client, "203.0.113.2, 10.1.1.1");
+        using var clientA2 = await PostFromAsync(client, "203.0.113.1, 10.1.1.1");
+
+        // 같은 중간 프록시를 거쳐도 원래 클라이언트별로 따로 센다.
+        Assert.Equal(HttpStatusCode.BadRequest, clientA1.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, clientB1.StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, clientA2.StatusCode);
+    }
+
+    [Fact]
     public async Task Startup_ForwardedHeadersEnabledWithoutNetworks_Fails()
     {
         await using var invalid = factory.WithWebHostBuilder(builder => builder.UseSetting(ForwardedEnabledKey, "true"));
@@ -114,21 +132,23 @@ public sealed class GuestLoginEndpointTests(LoginServerFactory factory) : IClass
         Assert.Throws<OptionsValidationException>(() => invalid.CreateClient());
     }
 
-    private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> CreateBehindProxy(string trustedNetwork) =>
+    private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> CreateBehindProxy(
+        string trustedNetwork, int forwardLimit = 1) =>
         factory.WithWebHostBuilder(builder =>
         {
             builder.UseSetting(PermitLimitKey, "1");
+            builder.UseSetting(ForwardLimitKey, forwardLimit.ToString(System.Globalization.CultureInfo.InvariantCulture));
             builder.UseSetting(ForwardedEnabledKey, "true");
             builder.UseSetting(ForwardedNetworkKey, trustedNetwork);
             builder.ConfigureServices(services => services.AddSingleton<IStartupFilter>(new RemoteAddressStartupFilter(_proxyAddress)));
         });
 
-    private static Task<HttpResponseMessage> PostFromAsync(HttpClient client, string forwardedFor)
+    private static async Task<HttpResponseMessage> PostFromAsync(HttpClient client, string forwardedFor)
     {
         // 저장소에 닿지 않는 요청(약관 미동의 → 400)으로 레이트 리밋만 확인한다.
-        var request = new HttpRequestMessage(HttpMethod.Post, GuestPath) { Content = ToContent(new GuestLoginRequest()) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, GuestPath) { Content = ToContent(new GuestLoginRequest()) };
         request.Headers.Add(ForwardedForHeader, forwardedFor);
-        return client.SendAsync(request, Ct);
+        return await client.SendAsync(request, Ct);
     }
 
     /// <summary>TestServer 연결에는 원격 주소가 없으므로, 파이프라인 맨 앞에서 프록시 주소를 넣어 준다.</summary>

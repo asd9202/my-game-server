@@ -17,4 +17,12 @@ public sealed class ForwardedHeadersSettings
     /// 실제 사내망 주소이므로 설정 파일이 아닌 환경 변수(<c>ForwardedHeaders__KnownNetworks__0</c> …)로 주입한다 (AGENTS.md §7.1).
     /// </summary>
     public string[] KnownNetworks { get; init; } = [];
+
+    /// <summary>
+    /// X-Forwarded-For를 오른쪽(앱에 가까운 쪽)부터 몇 개까지 처리할지. 앱 앞에 놓인 신뢰 프록시 단 수와 맞춘다.
+    /// 예: 클라이언트 → CDN → 내부 LB → 앱이면 2. 기본값 1(프록시 한 단). 단 수보다 작으면 중간 프록시 IP가
+    /// 클라이언트 IP로 잡혀 그 프록시를 거친 사용자들이 레이트 리밋을 함께 쓰게 된다.
+    /// 처리 중에 KnownNetworks 밖의 주소를 만나면 거기서 멈추므로, 중간 프록시 네트워크도 모두 KnownNetworks에 넣어야 한다.
+    /// </summary>
+    public int ForwardLimit { get; init; } = 1;
 }

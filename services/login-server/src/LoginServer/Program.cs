@@ -62,11 +62,13 @@ builder.Services.AddOptions<ForwardedHeadersSettings>()
     .Validate(
         o => !o.Enabled || (o.KnownNetworks.Length > 0 && o.KnownNetworks.All(n => IPNetwork.TryParse(n, out _))),
         $"{ForwardedHeadersSettings.SectionName}:Enabled 이면 KnownNetworks 에 올바른 CIDR 을 하나 이상 지정해야 합니다.")
+    .Validate(o => o.ForwardLimit >= 1, $"{ForwardedHeadersSettings.SectionName}:ForwardLimit 는 1 이상이어야 합니다.")
     .ValidateOnStart();
 builder.Services.AddOptions<ForwardedHeadersOptions>()
     .Configure<IOptions<ForwardedHeadersSettings>>((options, settings) =>
     {
         options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+        options.ForwardLimit = settings.Value.ForwardLimit;
         // 기본값(루프백만 신뢰)을 비우고 설정한 프록시 네트워크만 신뢰한다.
         options.KnownIPNetworks.Clear();
         options.KnownProxies.Clear();

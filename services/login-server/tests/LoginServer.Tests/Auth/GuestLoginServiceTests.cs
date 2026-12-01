@@ -71,6 +71,20 @@ public sealed class GuestLoginServiceTests
     }
 
     [Fact]
+    public async Task NewGuest_SessionAndDeleteBothFail_RethrowsOriginalException()
+    {
+        var original = new InvalidOperationException("valkey down");
+        _sessions.FailWith = original;
+        _accounts.DeleteFailsWith = new TimeoutException("db down");
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _service.LoginAsync(new GuestLoginRequest { AgreeTerms = true }, Ct));
+
+        // 뒷정리(삭제) 실패가 원래 원인을 가리면 안 된다.
+        Assert.Same(original, thrown);
+    }
+
+    [Fact]
     public async Task ExistingGuest_SessionIssueFails_DoesNotRecordLogin()
     {
         _accounts.AddGuest("guest-1", "secret-1");
@@ -216,6 +230,8 @@ public sealed class GuestLoginServiceTests
 
         public List<long> Deleted { get; } = [];
 
+        public Exception? DeleteFailsWith { get; set; }
+
         public long AddGuest(
             string guestId,
             string secret,
@@ -239,6 +255,11 @@ public sealed class GuestLoginServiceTests
 
         public Task DeleteUnusedAccountAsync(long accountId, CancellationToken cancellationToken)
         {
+            if (DeleteFailsWith is not null)
+            {
+                return Task.FromException(DeleteFailsWith);
+            }
+
             Deleted.Add(accountId);
             return Task.CompletedTask;
         }

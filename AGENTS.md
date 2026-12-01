@@ -294,7 +294,7 @@ dotnet run --project services/login-server/src/LoginServer   # launchSettings의
   - `ConnectionStrings__Postgres` — 예: `Host=localhost;Port=5432;Username=<postgres-user>;Password=<password>;Database=<postgres-db>`
   - `ConnectionStrings__Valkey` — 예: `localhost:6379,password=<password>`
   - dev/prod에서는 `Gateway__PublicEndpoint`(클라이언트에 알려줄 게이트웨이 주소)도 필요합니다.
-  - dev/prod는 `ForwardedHeaders:Enabled`가 켜져 있으므로, 앞단 프록시·로드밸런서의 네트워크(CIDR)를 `ForwardedHeaders__KnownNetworks__0`(필요하면 `__1`, `__2` …)으로 넣어야 합니다(없으면 시작 실패).
+  - dev/prod는 `ForwardedHeaders:Enabled`가 켜져 있으므로, 앞단 프록시·로드밸런서의 네트워크(CIDR)를 `ForwardedHeaders__KnownNetworks__0`(필요하면 `__1`, `__2` …)으로 넣어야 합니다(없으면 시작 실패). 프록시가 여러 단이면 중간 프록시 네트워크도 모두 넣고 `ForwardedHeaders__ForwardLimit`을 신뢰 프록시 단 수로 맞춥니다(기본 1).
 - 마이그레이션 도구가 정해지기 전까지 로컬 DB 스키마는 `deploy/db/migrations/V*.sql`을 순서대로 `psql`로 직접 적용합니다.
 
 ### 6.5 전체 컨테이너 실행

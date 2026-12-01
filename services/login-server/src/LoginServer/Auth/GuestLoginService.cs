@@ -75,9 +75,9 @@ public sealed partial class GuestLoginService(
         catch (Exception ex)
         {
             // 세션을 못 만들면 클라이언트는 비밀값을 받지 못하므로 이 계정에는 아무도 다시 로그인할 수 없다.
-            // 장애 중 재시도마다 이런 계정이 쌓이지 않도록 바로 지운다. 요청이 취소된 경우에도 지워야 하므로 토큰은 넘기지 않는다.
+            // 장애 중 재시도마다 이런 계정이 쌓이지 않도록 바로 지운다.
             LogSessionIssueFailedAfterCreate(logger, ex, accountId);
-            await accounts.DeleteUnusedAccountAsync(accountId, CancellationToken.None);
+            await DeleteUnusedAccountQuietlyAsync(accountId);
             throw;
         }
 
@@ -119,6 +119,21 @@ public sealed partial class GuestLoginService(
         return GuestLoginResult.Success(response);
     }
 
+    // 보상 삭제는 이미 실패한 요청의 뒷정리다. 여기서 또 실패해도 그 예외가 원래 원인(세션 발급 실패)을 가리지 않도록
+    // 삭제 실패는 로그로만 남기고 호출한 쪽이 원래 예외를 다시 던지게 한다. 지우지 못한 계정은 비활성 게스트 정리 대상이 된다.
+    private async Task DeleteUnusedAccountQuietlyAsync(long accountId)
+    {
+        try
+        {
+            // 요청이 취소된 경우에도 지워야 하므로 요청 토큰은 넘기지 않는다.
+            await accounts.DeleteUnusedAccountAsync(accountId, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            LogUnusedAccountDeleteFailed(logger, ex, accountId);
+        }
+    }
+
     private static ErrorCode CheckStatus(GuestIdentity identity, DateTimeOffset now) => identity.Status switch
     {
         AccountStatus.Active => ErrorCode.Unspecified,
@@ -151,6 +166,9 @@ public sealed partial class GuestLoginService(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Session issue failed after guest account creation; deleting account. AccountId={AccountId}")]
     private static partial void LogSessionIssueFailedAfterCreate(ILogger logger, Exception exception, long accountId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to delete unused guest account. AccountId={AccountId}")]
+    private static partial void LogUnusedAccountDeleteFailed(ILogger logger, Exception exception, long accountId);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Guest logged in. AccountId={AccountId}")]
     private static partial void LogGuestLoggedIn(ILogger logger, long accountId);
