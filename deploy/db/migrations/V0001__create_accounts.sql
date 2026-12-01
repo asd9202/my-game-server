@@ -23,8 +23,10 @@ $$;
 CREATE TABLE accounts (
     account_id          bigint      GENERATED ALWAYS AS IDENTITY,
 
-    -- 현재 상태만 둔다. 정지 사유·기간 같은 이력은 별도 제재 테이블에서 관리한다.
+    -- 현재 상태만 둔다. 정지 사유·처리자 같은 이력은 별도 제재 테이블에서 관리한다.
     status              smallint    NOT NULL DEFAULT 1,
+    -- 기간제 정지(status=2)의 해제 시각. 영구 제재는 banned(3)로 표현한다.
+    suspended_until     timestamptz,
     -- GM 툴·운영 API 권한 구분. 일반 가입 경로로는 항상 user.
     role                smallint    NOT NULL DEFAULT 1,
 
@@ -33,12 +35,9 @@ CREATE TABLE accounts (
     -- 선택 동의. 철회하면 NULL로 되돌린다.
     marketing_agreed_at timestamptz,
 
-    -- 무차별 대입 방지용 연속 실패 횟수와 잠금 해제 시각. 로그인 수단이 아니라 계정 단위로 잠근다.
-    failed_login_count  integer     NOT NULL DEFAULT 0,
-    locked_until        timestamptz,
-
-    -- 휴면·비활성 게스트 정리 대상 판정에 사용.
-    last_login_at       timestamptz,
+    -- 휴면·비활성 게스트 정리 대상 판정에 사용. 가입을 첫 로그인으로 보고 NOT NULL로 둔다.
+    -- (NULL을 허용하면 "last_login_at < 기준 시각" 조건에서 빠져 한 번도 로그인하지 않은 계정이 영원히 정리되지 않는다.)
+    last_login_at       timestamptz NOT NULL DEFAULT now(),
 
     created_at          timestamptz NOT NULL DEFAULT now(),
     updated_at          timestamptz NOT NULL DEFAULT now(),
@@ -47,10 +46,11 @@ CREATE TABLE accounts (
     CONSTRAINT pk_accounts PRIMARY KEY (account_id),
     CONSTRAINT ck_accounts_status
         CHECK (status IN (1, 2, 3)),
+    -- 정지 상태일 때만 해제 시각이 있다. 해제 시 status와 suspended_until을 함께 되돌려야 한다.
+    CONSTRAINT ck_accounts_suspended_until
+        CHECK ((status = 2) = (suspended_until IS NOT NULL)),
     CONSTRAINT ck_accounts_role
-        CHECK (role IN (1, 2, 3)),
-    CONSTRAINT ck_accounts_failed_login_count
-        CHECK (failed_login_count >= 0)
+        CHECK (role IN (1, 2, 3))
 );
 
 COMMENT ON COLUMN accounts.status IS '1=active, 2=suspended, 3=banned';
@@ -69,13 +69,20 @@ CREATE TABLE account_identities (
     -- 로그인 수단 종류. 소셜 로그인을 구현할 때 마이그레이션으로 값을 추가한다.
     provider              smallint    NOT NULL,
     -- 공급자 안에서의 사용자 식별자.
-    --   password: 소문자로 정규화한 로그인 아이디 / guest: 서버가 발급한 게스트 ID / 소셜: 공급자의 user id
+    --   password: 로그인 아이디 / guest: 서버가 발급한 게스트 ID / 소셜: 공급자의 user id
     provider_subject      text        NOT NULL,
     account_id            bigint      NOT NULL,
     -- password: Argon2id 인코딩 문자열 / guest: 클라이언트가 보관하는 게스트 비밀값의 해시
     -- 소셜은 공급자 토큰으로 검증하므로 NULL.
     credential_hash       text,
     credential_changed_at timestamptz,
+
+    -- 무차별 대입 방지용 연속 실패 횟수와 잠금 해제 시각.
+    -- 계정 단위로 잠그면 아이디만 아는 제3자가 비밀번호를 틀려 피해자의 게스트·소셜 로그인까지 막을 수 있으므로
+    -- 로그인 수단별로 잠근다.
+    failed_login_count    integer     NOT NULL DEFAULT 0,
+    locked_until          timestamptz,
+
     created_at            timestamptz NOT NULL DEFAULT now(),
     last_used_at          timestamptz,
 
@@ -91,18 +98,19 @@ CREATE TABLE account_identities (
     -- password와 guest는 서버가 직접 비밀값을 검증하므로 해시가 반드시 있어야 한다.
     CONSTRAINT ck_account_identities_credential_required
         CHECK (provider NOT IN (1, 2) OR credential_hash IS NOT NULL),
-    -- 아이디는 대소문자를 구분하지 않는다. 소문자로 저장하도록 강제해 PK만으로 유일성을 보장한다.
-    CONSTRAINT ck_account_identities_password_subject_lowercase
-        CHECK (provider <> 1 OR provider_subject = lower(provider_subject)),
-    -- 길이 상한은 비정상적으로 큰 값을 막는 안전망이다. 아이디 형식 정책(허용 문자, 최소 길이)은 애플리케이션에서 검증한다.
+    -- 로그인 아이디는 영문 소문자·숫자·밑줄, 최대 64자만 허용한다.
+    -- 대문자·공백·비ASCII 문자를 막아 "보기엔 같은 아이디"(대소문자, 앞뒤 공백, 유니코드 정규화 차이)가
+    -- 서로 다른 PK로 들어가는 것을 막고, PK만으로 유일성을 보장한다. 최소 길이 등 세부 정책은 애플리케이션에서 검증한다.
     CONSTRAINT ck_account_identities_password_subject_format
-        CHECK (provider <> 1 OR (btrim(provider_subject) <> '' AND char_length(provider_subject) <= 64)),
+        CHECK (provider <> 1 OR provider_subject ~ '^[a-z0-9_]{1,64}$'),
     -- 공급자 user id는 길어야 수십 자(Google sub 21자, Apple sub 약 44자)라 255자면 충분하다.
     CONSTRAINT ck_account_identities_provider_subject_length
         CHECK (char_length(provider_subject) BETWEEN 1 AND 255),
     -- Argon2id 인코딩 문자열은 기본 파라미터에서 약 100자다. 파라미터를 키워도 넉넉하도록 255자로 둔다.
     CONSTRAINT ck_account_identities_credential_hash_length
-        CHECK (char_length(credential_hash) <= 255)
+        CHECK (char_length(credential_hash) <= 255),
+    CONSTRAINT ck_account_identities_failed_login_count
+        CHECK (failed_login_count >= 0)
 );
 
 COMMENT ON COLUMN account_identities.provider IS '1=password, 2=guest';
