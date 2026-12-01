@@ -4,7 +4,7 @@ namespace MyGame.LoginServer.Options;
 /// 리버스 프록시·로드밸런서 뒤에서 실제 클라이언트 IP를 X-Forwarded-For 헤더로 복원하는 설정.
 /// 복원하지 않으면 모든 요청의 RemoteIpAddress가 프록시 주소가 되어, IP별 레이트 리밋이 서비스 전체 한도로 바뀐다.
 /// </summary>
-public sealed class ForwardedHeadersSettings
+public sealed class ProxyForwardingOptions
 {
     public const string SectionName = "ForwardedHeaders";
 

@@ -19,9 +19,9 @@ public sealed class GuestLoginEndpointTests(LoginServerFactory factory) : IClass
 {
     private const string GuestPath = "/v1/auth/guest";
     private const string PermitLimitKey = $"{LoginRateLimitOptions.SectionName}:{nameof(LoginRateLimitOptions.PermitLimit)}";
-    private const string ForwardedEnabledKey = $"{ForwardedHeadersSettings.SectionName}:{nameof(ForwardedHeadersSettings.Enabled)}";
-    private const string ForwardedNetworkKey = $"{ForwardedHeadersSettings.SectionName}:{nameof(ForwardedHeadersSettings.KnownNetworks)}:0";
-    private const string ForwardLimitKey = $"{ForwardedHeadersSettings.SectionName}:{nameof(ForwardedHeadersSettings.ForwardLimit)}";
+    private const string ForwardedEnabledKey = $"{ProxyForwardingOptions.SectionName}:{nameof(ProxyForwardingOptions.Enabled)}";
+    private const string ForwardedNetworkKey = $"{ProxyForwardingOptions.SectionName}:{nameof(ProxyForwardingOptions.KnownNetworks)}:0";
+    private const string ForwardLimitKey = $"{ProxyForwardingOptions.SectionName}:{nameof(ProxyForwardingOptions.ForwardLimit)}";
     private const string ForwardedForHeader = "X-Forwarded-For";
 
     // 테스트 서버가 받는 연결의 출발지(프록시 역할). 문서·테스트용 사설 대역만 쓴다.

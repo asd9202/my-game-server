@@ -14,7 +14,6 @@ public sealed class GuestLoginIntegrationTests(DataStoreLoginServerFactory facto
     : IClassFixture<DataStoreLoginServerFactory>
 {
     private const string GuestPath = "/v1/auth/guest";
-    private const int ConfiguredTtlSeconds = 3600; // config/local/login-server.json 의 Session:TtlSeconds
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -51,7 +50,9 @@ public sealed class GuestLoginIntegrationTests(DataStoreLoginServerFactory facto
         Assert.Equal(accountId, (long)await valkey.GetDatabase().StringGetAsync(key));
         var ttl = await valkey.GetDatabase().KeyTimeToLiveAsync(key);
         Assert.NotNull(ttl);
-        Assert.InRange(ttl.Value, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(ConfiguredTtlSeconds));
+        // 요청 처리·조회 사이에 흐른 시간만큼 줄어 있을 수 있으므로 여유(30초)를 둔다.
+        var configuredTtl = TimeSpan.FromSeconds(DataStoreLoginServerFactory.SessionTtlSeconds);
+        Assert.InRange(ttl.Value, configuredTtl - TimeSpan.FromSeconds(30), configuredTtl);
     }
 
     [Fact]

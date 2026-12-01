@@ -57,15 +57,15 @@ builder.Services.AddSingleton<ISessionStore, ValkeySessionStore>();
 builder.Services.AddSingleton<GuestLoginService>();
 builder.Services.AddLoginRateLimiter();
 
-builder.Services.AddOptions<ForwardedHeadersSettings>()
-    .BindConfiguration(ForwardedHeadersSettings.SectionName)
+builder.Services.AddOptions<ProxyForwardingOptions>()
+    .BindConfiguration(ProxyForwardingOptions.SectionName)
     .Validate(
         o => !o.Enabled || (o.KnownNetworks.Length > 0 && o.KnownNetworks.All(n => IPNetwork.TryParse(n, out _))),
-        $"{ForwardedHeadersSettings.SectionName}:Enabled 이면 KnownNetworks 에 올바른 CIDR 을 하나 이상 지정해야 합니다.")
-    .Validate(o => o.ForwardLimit >= 1, $"{ForwardedHeadersSettings.SectionName}:ForwardLimit 는 1 이상이어야 합니다.")
+        $"{ProxyForwardingOptions.SectionName}:Enabled 이면 KnownNetworks 에 올바른 CIDR 을 하나 이상 지정해야 합니다.")
+    .Validate(o => o.ForwardLimit >= 1, $"{ProxyForwardingOptions.SectionName}:ForwardLimit 는 1 이상이어야 합니다.")
     .ValidateOnStart();
 builder.Services.AddOptions<ForwardedHeadersOptions>()
-    .Configure<IOptions<ForwardedHeadersSettings>>((options, settings) =>
+    .Configure<IOptions<ProxyForwardingOptions>>((options, settings) =>
     {
         options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
         options.ForwardLimit = settings.Value.ForwardLimit;
@@ -86,7 +86,7 @@ builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadReq
 var app = builder.Build();
 
 // 레이트 리밋이 실제 클라이언트 IP를 보도록 가장 먼저 복원한다.
-if (app.Services.GetRequiredService<IOptions<ForwardedHeadersSettings>>().Value.Enabled)
+if (app.Services.GetRequiredService<IOptions<ProxyForwardingOptions>>().Value.Enabled)
 {
     app.UseForwardedHeaders();
 }

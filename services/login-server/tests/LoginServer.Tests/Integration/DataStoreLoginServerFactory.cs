@@ -24,6 +24,12 @@ public sealed class DataStoreLoginServerFactory : WebApplicationFactory<Program>
     // 테스트 컨테이너 전용 가짜 비밀번호 (AGENTS.md §7.1 허용 예외).
     private const string ValkeyPassword = "test-secret-do-not-use";
 
+    /// <summary>
+    /// 테스트가 기대하는 세션 TTL. config/local 값에 기대지 않고 여기서 지정해, 설정 파일이 바뀌어도
+    /// 테스트가 "설정한 TTL이 그대로 적용되는지"를 정확히 검증하게 한다. 로컬 기본값(3600)과 다르게 둔다.
+    /// </summary>
+    public const int SessionTtlSeconds = 900;
+
     private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder(PostgresImage).Build();
 
     private readonly IContainer _valkey = new ContainerBuilder(ValkeyImage)
@@ -60,6 +66,7 @@ public sealed class DataStoreLoginServerFactory : WebApplicationFactory<Program>
     {
         builder.UseSetting($"{ConnectionStringsOptions.SectionName}:{nameof(ConnectionStringsOptions.Postgres)}", PostgresConnectionString);
         builder.UseSetting($"{ConnectionStringsOptions.SectionName}:{nameof(ConnectionStringsOptions.Valkey)}", ValkeyConnectionString);
+        builder.UseSetting($"{SessionTokenOptions.SectionName}:{nameof(SessionTokenOptions.TtlSeconds)}", SessionTtlSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
         // 레이트 리밋은 GuestLoginEndpointTests에서 따로 검증한다. 여기서는 테스트가 리밋에 걸리지 않게 넉넉히 둔다.
         builder.UseSetting($"{LoginRateLimitOptions.SectionName}:{nameof(LoginRateLimitOptions.PermitLimit)}", "10000");
     }
