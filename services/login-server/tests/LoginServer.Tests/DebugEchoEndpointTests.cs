@@ -1,11 +1,11 @@
 using System.Net;
 using System.Net.Http.Headers;
-using Google.Protobuf;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Options;
 using MyGame.LoginServer.Options;
 using MyGame.LoginServer.Protobuf;
 using MyGame.Protocol.Debug.V1;
+using static MyGame.LoginServer.Tests.Support.ProtobufHttp;
 
 namespace MyGame.LoginServer.Tests;
 
@@ -114,14 +114,5 @@ public sealed class DebugEchoEndpointTests(LoginServerFactory factory) : IClassF
         using var response = await client.GetAsync("/healthz", Ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    }
-
-    private static ByteArrayContent ToContent(IMessage message) => ToContent(message.ToByteArray());
-
-    private static ByteArrayContent ToContent(byte[] bytes)
-    {
-        var content = new ByteArrayContent(bytes);
-        content.Headers.ContentType = new MediaTypeHeaderValue(ProtobufMediaType.Value);
-        return content;
     }
 }

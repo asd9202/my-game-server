@@ -1,0 +1,20 @@
+using StackExchange.Redis;
+
+namespace MyGame.LoginServer.Sessions;
+
+public sealed class ValkeySessionStore(IConnectionMultiplexer connection) : ISessionStore
+{
+    public async Task CreateAsync(string token, long accountId, TimeSpan ttl, CancellationToken cancellationToken)
+    {
+        // StackExchange.Redis 명령은 CancellationToken을 받지 않으므로 기다리는 쪽에서만 취소를 반영한다.
+        // NX(When.NotExists): 256비트 난수 토큰이 겹칠 일은 사실상 없지만, 겹치면 남의 세션을 덮어쓰지 않고 실패시킨다.
+        var created = await connection.GetDatabase()
+            .StringSetAsync(SessionKeys.For(token), accountId, ttl, When.NotExists)
+            .WaitAsync(cancellationToken);
+
+        if (!created)
+        {
+            throw new InvalidOperationException("세션 토큰이 이미 존재합니다.");
+        }
+    }
+}

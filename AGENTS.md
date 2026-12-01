@@ -20,7 +20,7 @@
 | C++ 패키지 매니저 | 미정 | vcpkg(manifest 모드), Conan |
 | C++ 테스트 프레임워크 | 미정 | GoogleTest, Catch2 |
 | ASP.NET Core API 스타일 | **결정: Minimal API** ([ADR 0001](docs/adr/0001-aspnetcore-minimal-api.md)) | ~~Controller~~ |
-| .NET 데이터 접근 방식 | 미정 | Npgsql + Dapper, EF Core |
+| .NET 데이터 접근 방식 | **결정: Npgsql + Dapper**, 통합 테스트는 Testcontainers ([ADR 0004](docs/adr/0004-dotnet-data-access-dapper.md)) | ~~EF Core~~ |
 | C++ PostgreSQL 클라이언트 (채팅 서버에 DB가 필요해질 때) | 미정 | libpqxx, libpq |
 | 데이터 저장소 버전·환경별 구성 | **결정: PostgreSQL 19 + Valkey 9.2, 로컬은 Docker Compose** ([ADR 0002](docs/adr/0002-datastores-postgresql-valkey.md)) | ~~Redis~~ |
 | DB 마이그레이션 도구 | 미정 | Flyway(현재 `V0001__` 명명과 호환), 단순 SQL 스크립트 실행 |
@@ -58,10 +58,16 @@
 
 ### 1.3 인증 흐름
 
-1. `POST /v1/auth/login` (Login Server) → 계정 검증(PostgreSQL) → 세션 토큰 발급 → Redis에 TTL과 함께 저장 → 토큰 + 게이트웨이 주소 응답
+1. `POST /v1/auth/<수단>` (Login Server, 예: `/v1/auth/guest`) → 로그인 수단 검증(PostgreSQL) → 세션 토큰 발급 → Redis에 TTL과 함께 저장 → 토큰 + 게이트웨이 주소 응답
 2. 클라이언트가 게이트웨이에 TCP 접속 → 첫 패킷으로 토큰 전달
 3. 게이트웨이가 토큰을 검증(gRPC로 Login Server 호출 또는 Redis 조회 — §0 미확정) → 세션 바인딩
 4. 인증 전 연결은 인증 패킷 외에는 모두 거부하고, 일정 시간 내 인증하지 않으면 끊습니다.
+
+계정 생성·로그인 수단 연동도 Login Server가 담당합니다. 게스트 우선 흐름(최초 게스트 로그인 = 계정 생성), 소셜 신규 유저의 즉시 계정 생성, 연동 충돌 시 거부 후 기존 계정 로그인 안내 정책은 [ADR 0003](docs/adr/0003-account-creation-and-linking.md)을 따릅니다.
+
+로그인 엔드포인트는 **수단별로 분리**합니다(`/v1/auth/guest`, `/v1/auth/password`, `/v1/auth/<소셜 공급자>` …). 하나의 엔드포인트에서 `oneof`로 수단을 나누지 않습니다.
+- 수단별: 요청 메시지, 로그인 수단 조회·검증, 계정 생성 여부, 해시·잠금·레이트 리밋 정책.
+- 공통: 계정 상태 확인(탈퇴·정지·차단) → 로그인 시각 기록 → 세션 토큰 발급 → 게이트웨이 주소 응답. 두 번째 수단을 구현할 때 `GuestLoginService`에서 이 부분을 공용 클래스로 분리하고, 수단별 구현이 이를 재사용합니다.
 
 ### 1.4 메시지 큐 도입 기준
 
@@ -198,8 +204,9 @@ my-game-server/
 - HTTP 바디는 protobuf(`application/x-protobuf`)로 처리합니다. 직렬화는 공용 입출력 포매터/헬퍼로 한 곳에서 처리하고, 엔드포인트마다 직접 파싱하지 않습니다.
 - 로그인 엔드포인트에는 ASP.NET Core 내장 레이트 리미터(`Microsoft.AspNetCore.RateLimiting`)를 적용합니다.
 - 호스팅: DI + `ILogger` 구조화 로깅, 설정은 `IOptions<T>`, 헬스체크(`/healthz`)를 제공합니다.
-- 주요 라이브러리(예정): `Grpc.AspNetCore`, `Google.Protobuf` + `Grpc.Tools`(빌드 시 proto 생성), `Npgsql`, `StackExchange.Redis`.
+- 주요 라이브러리: `Google.Protobuf` + `Grpc.Tools`(빌드 시 proto 생성), `Npgsql` + `Dapper`(ADR 0004), `StackExchange.Redis`. (예정: `Grpc.AspNetCore`)
 - 테스트: **xUnit v3** + `Microsoft.AspNetCore.Mvc.Testing`(`WebApplicationFactory`)로 엔드포인트 테스트, `tests/<Project>.Tests`.
+  - DB·Valkey가 필요한 통합 테스트는 Testcontainers 팩토리(`DataStoreLoginServerFactory`)를 쓰고 클래스에 `[Trait("Category", "Integration")]`을 붙입니다(ADR 0004).
   - 러너는 Microsoft.Testing.Platform(MTP)입니다(`global.json`의 `test.runner`). 테스트 프로젝트는 `<OutputType>Exe</OutputType>`이며 `Microsoft.NET.Test.Sdk`/`xunit.runner.visualstudio`(VSTest용)는 추가하지 않습니다.
   - 테스트 안의 비동기 호출에는 `TestContext.Current.CancellationToken`을 전달합니다.
 
@@ -281,6 +288,12 @@ dotnet test --solution MyGameServer.slnx  # xUnit v3 + Microsoft.Testing.Platfor
 dotnet format MyGameServer.slnx --verify-no-changes
 dotnet run --project services/login-server/src/LoginServer   # launchSettings의 local 프로필이 LOGIN_SERVER_CONFIG_FILE 지정
 ```
+- `dotnet test`는 통합 테스트까지 돌리므로 **Docker가 켜져 있어야** 합니다. Docker 없이 단위 테스트만 돌리려면: `dotnet test --solution MyGameServer.slnx -- --filter-not-trait "Category=Integration"`
+- `dotnet run` 전에 연결 문자열을 환경 변수로 넣어야 합니다(없으면 시작 실패, §7.1). 값은 `deploy/docker/.env`와 맞춥니다.
+  - `ConnectionStrings__Postgres` — 예: `Host=localhost;Port=5432;Username=<postgres-user>;Password=<password>;Database=<postgres-db>`
+  - `ConnectionStrings__Valkey` — 예: `localhost:6379,password=<password>`
+  - dev/prod에서는 `Gateway__PublicEndpoint`(클라이언트에 알려줄 게이트웨이 주소)도 필요합니다.
+- 마이그레이션 도구가 정해지기 전까지 로컬 DB 스키마는 `deploy/db/migrations/V*.sql`을 순서대로 `psql`로 직접 적용합니다.
 
 ### 6.5 전체 컨테이너 실행
 ```bash

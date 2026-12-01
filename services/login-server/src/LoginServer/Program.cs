@@ -1,7 +1,12 @@
 using Microsoft.Extensions.Options;
+using MyGame.LoginServer.Accounts;
+using MyGame.LoginServer.Auth;
 using MyGame.LoginServer.Endpoints;
 using MyGame.LoginServer.Http;
 using MyGame.LoginServer.Options;
+using MyGame.LoginServer.Sessions;
+using Npgsql;
+using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -23,6 +28,41 @@ builder.Services.AddOptions<RequestLimitsOptions>()
     .ValidateOnStart();
 builder.Services.AddOptions<DebugEndpointsOptions>()
     .BindConfiguration(DebugEndpointsOptions.SectionName);
+// 연결 문자열은 비밀이므로 환경 변수로만 받는다. 없으면 기본값으로 대체하지 않고 시작을 실패시킨다(AGENTS.md §7.1).
+builder.Services.AddOptions<ConnectionStringsOptions>()
+    .BindConfiguration(ConnectionStringsOptions.SectionName)
+    .Validate(o => !string.IsNullOrWhiteSpace(o.Postgres), "환경 변수 ConnectionStrings__Postgres 가 설정되지 않았습니다.")
+    .Validate(o => !string.IsNullOrWhiteSpace(o.Valkey), "환경 변수 ConnectionStrings__Valkey 가 설정되지 않았습니다.")
+    .ValidateOnStart();
+builder.Services.AddOptions<SessionTokenOptions>()
+    .BindConfiguration(SessionTokenOptions.SectionName)
+    .Validate(o => o.TtlSeconds > 0, $"{SessionTokenOptions.SectionName}:{nameof(SessionTokenOptions.TtlSeconds)} 는 0 보다 커야 합니다.")
+    .ValidateOnStart();
+builder.Services.AddOptions<GatewayOptions>()
+    .BindConfiguration(GatewayOptions.SectionName)
+    .Validate(o => !string.IsNullOrWhiteSpace(o.PublicEndpoint), $"{GatewayOptions.SectionName}:{nameof(GatewayOptions.PublicEndpoint)} 가 설정되지 않았습니다.")
+    .ValidateOnStart();
+builder.Services.AddOptions<LoginRateLimitOptions>()
+    .BindConfiguration(LoginRateLimitOptions.SectionName)
+    .Validate(o => o.PermitLimit > 0 && o.WindowSeconds > 0, $"{LoginRateLimitOptions.SectionName} 의 PermitLimit, WindowSeconds 는 0 보다 커야 합니다.")
+    .ValidateOnStart();
+
+// NpgsqlDataSource는 커넥션 풀을 가진 앱 전체 공용 객체다. 만들 때는 접속하지 않고 첫 쿼리 때 연결한다.
+builder.Services.AddSingleton(sp =>
+    NpgsqlDataSource.Create(sp.GetRequiredService<IOptions<ConnectionStringsOptions>>().Value.Postgres));
+// ConnectionMultiplexer도 앱 전체에서 하나를 공유한다(내부에서 명령을 다중화하므로 요청마다 만들지 않는다).
+// AbortOnConnectFail=false: Valkey가 잠시 내려가 있어도 예외 대신 백그라운드에서 재연결을 시도한다.
+builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
+{
+    var configuration = ConfigurationOptions.Parse(
+        sp.GetRequiredService<IOptions<ConnectionStringsOptions>>().Value.Valkey);
+    configuration.AbortOnConnectFail = false;
+    return ConnectionMultiplexer.Connect(configuration);
+});
+builder.Services.AddSingleton<IAccountRepository, PostgresAccountRepository>();
+builder.Services.AddSingleton<ISessionStore, ValkeySessionStore>();
+builder.Services.AddSingleton<GuestLoginService>();
+builder.Services.AddLoginRateLimiter();
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddHealthChecks();
@@ -32,8 +72,10 @@ builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadReq
 var app = builder.Build();
 
 app.UseMiddleware<RequestBodyLimitMiddleware>();
+app.UseRateLimiter();
 
 app.MapHealthChecks("/healthz");
+app.MapAuthEndpoints();
 
 if (app.Services.GetRequiredService<IOptions<DebugEndpointsOptions>>().Value.Enabled)
 {

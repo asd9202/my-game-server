@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package mygame.common.v1;
+
+option csharp_namespace = "MyGame.Protocol.Common.V1";
+
+// 모든 서비스가 공유하는 에러 코드 (AGENTS.md §3.1).
+// 영역별로 번호 대역을 나눠, 서로 다른 기능을 추가할 때 번호가 섞이지 않게 한다.
+//   1~99: 공통 / 100~199: 인증·계정
+// 한 번 쓴 번호는 의미를 바꾸거나 재사용하지 않는다(§3.2).
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+
+  // 필드 조합·길이 등 요청 내용이 잘못됨. (protobuf 역직렬화 자체가 실패하면 바디 없이 400만 응답한다)
+  ERROR_CODE_INVALID_REQUEST = 1;
+  // 요청 빈도 제한 초과. 잠시 후 다시 시도한다.
+  ERROR_CODE_RATE_LIMITED = 2;
+
+  // 로그인 수단을 찾을 수 없거나 비밀값이 틀림. 어느 쪽인지는 알려주지 않는다.
+  ERROR_CODE_INVALID_CREDENTIALS = 100;
+  // 신규 계정 생성에 필수 약관 동의가 없음.
+  ERROR_CODE_TERMS_NOT_AGREED = 101;
+  // 기간제 이용 정지 중인 계정.
+  ERROR_CODE_ACCOUNT_SUSPENDED = 102;
+  // 영구 이용 정지된 계정.
+  ERROR_CODE_ACCOUNT_BANNED = 103;
+}
+
+// 실패 응답 바디. HTTP 상태 코드와 함께 내려간다.
+message ErrorResponse {
+  ErrorCode code = 1;
+}

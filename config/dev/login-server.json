@@ -11,5 +11,14 @@
   },
   "DebugEndpoints": {
     "Enabled": false
+  },
+  "Session": {
+    "TtlSeconds": 3600
+  },
+  "RateLimiting": {
+    "Login": {
+      "PermitLimit": 10,
+      "WindowSeconds": 60
+    }
   }
 }
