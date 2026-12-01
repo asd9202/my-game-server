@@ -1,7 +1,13 @@
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
+using MyGame.LoginServer.Accounts;
+using MyGame.LoginServer.Auth;
 using MyGame.LoginServer.Endpoints;
 using MyGame.LoginServer.Http;
 using MyGame.LoginServer.Options;
+using MyGame.LoginServer.Sessions;
+using Npgsql;
+using IPNetwork = System.Net.IPNetwork;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -23,6 +29,54 @@ builder.Services.AddOptions<RequestLimitsOptions>()
     .ValidateOnStart();
 builder.Services.AddOptions<DebugEndpointsOptions>()
     .BindConfiguration(DebugEndpointsOptions.SectionName);
+// 연결 문자열은 비밀이므로 환경 변수로만 받는다. 없으면 기본값으로 대체하지 않고 시작을 실패시킨다(AGENTS.md §7.1).
+builder.Services.AddOptions<ConnectionStringsOptions>()
+    .BindConfiguration(ConnectionStringsOptions.SectionName)
+    .Validate(o => !string.IsNullOrWhiteSpace(o.Postgres), "환경 변수 ConnectionStrings__Postgres 가 설정되지 않았습니다.")
+    .Validate(o => !string.IsNullOrWhiteSpace(o.Valkey), "환경 변수 ConnectionStrings__Valkey 가 설정되지 않았습니다.")
+    .ValidateOnStart();
+builder.Services.AddOptions<SessionTokenOptions>()
+    .BindConfiguration(SessionTokenOptions.SectionName)
+    .Validate(o => o.TtlSeconds > 0, $"{SessionTokenOptions.SectionName}:{nameof(SessionTokenOptions.TtlSeconds)} 는 0 보다 커야 합니다.")
+    .ValidateOnStart();
+builder.Services.AddOptions<GatewayOptions>()
+    .BindConfiguration(GatewayOptions.SectionName)
+    .Validate(o => !string.IsNullOrWhiteSpace(o.PublicEndpoint), $"{GatewayOptions.SectionName}:{nameof(GatewayOptions.PublicEndpoint)} 가 설정되지 않았습니다.")
+    .ValidateOnStart();
+builder.Services.AddOptions<LoginRateLimitOptions>()
+    .BindConfiguration(LoginRateLimitOptions.SectionName)
+    .Validate(o => o.PermitLimit > 0 && o.WindowSeconds > 0, $"{LoginRateLimitOptions.SectionName} 의 PermitLimit, WindowSeconds 는 0 보다 커야 합니다.")
+    .ValidateOnStart();
+
+// NpgsqlDataSource는 커넥션 풀을 가진 앱 전체 공용 객체다. 만들 때는 접속하지 않고 첫 쿼리 때 연결한다.
+builder.Services.AddSingleton(sp =>
+    NpgsqlDataSource.Create(sp.GetRequiredService<IOptions<ConnectionStringsOptions>>().Value.Postgres));
+builder.Services.AddSingleton<ValkeyConnection>();
+builder.Services.AddSingleton<IAccountRepository, PostgresAccountRepository>();
+builder.Services.AddSingleton<ISessionStore, ValkeySessionStore>();
+builder.Services.AddSingleton<GuestLoginService>();
+builder.Services.AddLoginRateLimiter();
+
+builder.Services.AddOptions<ProxyForwardingOptions>()
+    .BindConfiguration(ProxyForwardingOptions.SectionName)
+    .Validate(
+        o => !o.Enabled || (o.KnownNetworks.Length > 0 && o.KnownNetworks.All(n => IPNetwork.TryParse(n, out _))),
+        $"{ProxyForwardingOptions.SectionName}:Enabled 이면 KnownNetworks 에 올바른 CIDR 을 하나 이상 지정해야 합니다.")
+    .Validate(o => o.ForwardLimit >= 1, $"{ProxyForwardingOptions.SectionName}:ForwardLimit 는 1 이상이어야 합니다.")
+    .ValidateOnStart();
+builder.Services.AddOptions<ForwardedHeadersOptions>()
+    .Configure<IOptions<ProxyForwardingOptions>>((options, settings) =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+        options.ForwardLimit = settings.Value.ForwardLimit;
+        // 기본값(루프백만 신뢰)을 비우고 설정한 프록시 네트워크만 신뢰한다.
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+        foreach (var network in settings.Value.KnownNetworks)
+        {
+            options.KnownIPNetworks.Add(IPNetwork.Parse(network));
+        }
+    });
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddHealthChecks();
@@ -31,9 +85,17 @@ builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadReq
 
 var app = builder.Build();
 
+// 레이트 리밋이 실제 클라이언트 IP를 보도록 가장 먼저 복원한다.
+if (app.Services.GetRequiredService<IOptions<ProxyForwardingOptions>>().Value.Enabled)
+{
+    app.UseForwardedHeaders();
+}
+
 app.UseMiddleware<RequestBodyLimitMiddleware>();
+app.UseRateLimiter();
 
 app.MapHealthChecks("/healthz");
+app.MapAuthEndpoints();
 
 if (app.Services.GetRequiredService<IOptions<DebugEndpointsOptions>>().Value.Enabled)
 {

@@ -11,5 +11,20 @@
   },
   "DebugEndpoints": {
     "Enabled": true
+  },
+  "Session": {
+    "TtlSeconds": 3600
+  },
+  "Gateway": {
+    "PublicEndpoint": "localhost:7000"
+  },
+  "RateLimiting": {
+    "Login": {
+      "PermitLimit": 30,
+      "WindowSeconds": 60
+    }
+  },
+  "ForwardedHeaders": {
+    "Enabled": false
   }
 }

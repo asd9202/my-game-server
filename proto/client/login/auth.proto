@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package mygame.login.v1;
+
+option csharp_namespace = "MyGame.Protocol.Login.V1";
+
+// POST /v1/auth/guest
+// guest_id와 guest_secret이 둘 다 비어 있으면 새 게스트 계정을 만들고 바로 로그인한다(ADR 0003).
+// 둘 중 하나만 있으면 잘못된 요청이다.
+message GuestLoginRequest {
+  string guest_id = 1;
+  string guest_secret = 2;
+  // 신규 생성 시에만 사용한다. 필수 약관에 동의하지 않으면 계정을 만들지 않는다.
+  bool agree_terms = 3;
+  bool agree_marketing = 4;
+}
+
+message GuestLoginResponse {
+  // 게이트웨이 접속 시 첫 패킷으로 보낼 토큰.
+  string session_token = 1;
+  int64 session_expires_at_unix_ms = 2;
+  // 접속할 게이트웨이 주소(host:port).
+  string gateway_endpoint = 3;
+  string guest_id = 4;
+  // 신규 생성 시에만 채워진다. 서버는 해시만 보관하므로 다시 알려줄 수 없다. 클라이언트가 안전하게 보관해야 한다.
+  string guest_secret = 5;
+  bool is_new_account = 6;
+}
