@@ -203,6 +203,7 @@ my-game-server/
 - 웹 서버: **ASP.NET Core** (API 스타일은 §0 결정에 따름). HTTP API와 내부 gRPC 서비스(`Grpc.AspNetCore`)를 같은 호스트에서 제공하되, **포트를 분리**해 gRPC 포트는 내부망에만 노출합니다.
 - HTTP 바디는 protobuf(`application/x-protobuf`)로 처리합니다. 직렬화는 공용 입출력 포매터/헬퍼로 한 곳에서 처리하고, 엔드포인트마다 직접 파싱하지 않습니다.
 - 로그인 엔드포인트에는 ASP.NET Core 내장 레이트 리미터(`Microsoft.AspNetCore.RateLimiting`)를 적용합니다.
+  - 리밋은 클라이언트 IP별로 셉니다. 프록시·로드밸런서 뒤에서는 `ForwardedHeaders` 설정으로 X-Forwarded-For에서 실제 IP를 복원하고, 신뢰할 프록시 네트워크(`KnownNetworks`)만 받아들입니다. 그렇지 않으면 모든 요청이 프록시 IP 하나로 묶여 리밋이 서비스 전체 한도가 됩니다.
 - 호스팅: DI + `ILogger` 구조화 로깅, 설정은 `IOptions<T>`, 헬스체크(`/healthz`)를 제공합니다.
 - 주요 라이브러리: `Google.Protobuf` + `Grpc.Tools`(빌드 시 proto 생성), `Npgsql` + `Dapper`(ADR 0004), `StackExchange.Redis`. (예정: `Grpc.AspNetCore`)
 - 테스트: **xUnit v3** + `Microsoft.AspNetCore.Mvc.Testing`(`WebApplicationFactory`)로 엔드포인트 테스트, `tests/<Project>.Tests`.
@@ -293,6 +294,7 @@ dotnet run --project services/login-server/src/LoginServer   # launchSettings의
   - `ConnectionStrings__Postgres` — 예: `Host=localhost;Port=5432;Username=<postgres-user>;Password=<password>;Database=<postgres-db>`
   - `ConnectionStrings__Valkey` — 예: `localhost:6379,password=<password>`
   - dev/prod에서는 `Gateway__PublicEndpoint`(클라이언트에 알려줄 게이트웨이 주소)도 필요합니다.
+  - dev/prod는 `ForwardedHeaders:Enabled`가 켜져 있으므로, 앞단 프록시·로드밸런서의 네트워크(CIDR)를 `ForwardedHeaders__KnownNetworks__0`(필요하면 `__1`, `__2` …)으로 넣어야 합니다(없으면 시작 실패).
 - 마이그레이션 도구가 정해지기 전까지 로컬 DB 스키마는 `deploy/db/migrations/V*.sql`을 순서대로 `psql`로 직접 적용합니다.
 
 ### 6.5 전체 컨테이너 실행

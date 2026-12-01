@@ -64,13 +64,24 @@ public sealed partial class GuestLoginService(
         var guestId = RandomTokens.Create(GuestIdBytes);
         var guestSecret = RandomTokens.Create(GuestSecretBytes);
 
-        // 계정을 만든 뒤 세션 저장에 실패하면 비밀값을 받지 못한 게스트 계정이 남는다.
-        // 그 계정은 다시 로그인되지 않으므로 last_login_at 기준 비활성 게스트 정리 대상이 된다(V0001 ix_accounts_last_login_at).
         var accountId = await accounts.CreateGuestAccountAsync(
             guestId, GuestSecretHasher.Hash(guestSecret), now, request.AgreeMarketing, cancellationToken);
-        LogGuestAccountCreated(logger, accountId);
 
-        var response = await IssueSessionAsync(accountId, now, cancellationToken);
+        GuestLoginResponse response;
+        try
+        {
+            response = await IssueSessionAsync(accountId, now, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            // 세션을 못 만들면 클라이언트는 비밀값을 받지 못하므로 이 계정에는 아무도 다시 로그인할 수 없다.
+            // 장애 중 재시도마다 이런 계정이 쌓이지 않도록 바로 지운다. 요청이 취소된 경우에도 지워야 하므로 토큰은 넘기지 않는다.
+            LogSessionIssueFailedAfterCreate(logger, ex, accountId);
+            await accounts.DeleteUnusedAccountAsync(accountId, CancellationToken.None);
+            throw;
+        }
+
+        LogGuestAccountCreated(logger, accountId);
         response.GuestId = guestId;
         response.GuestSecret = guestSecret;
         response.IsNewAccount = true;
@@ -100,10 +111,10 @@ public sealed partial class GuestLoginService(
             return GuestLoginResult.Failure(statusError);
         }
 
+        // 세션을 먼저 발급하고 나서 로그인 시각을 기록한다. 세션 발급이 실패한 시도를 "로그인함"으로 남기지 않기 위해서다.
+        var response = await IssueSessionAsync(identity.AccountId, now, cancellationToken);
         await accounts.RecordGuestLoginAsync(identity.AccountId, guestId, now, cancellationToken);
         LogGuestLoggedIn(logger, identity.AccountId);
-
-        var response = await IssueSessionAsync(identity.AccountId, now, cancellationToken);
         response.GuestId = guestId;
         return GuestLoginResult.Success(response);
     }
@@ -134,8 +145,12 @@ public sealed partial class GuestLoginService(
     }
 
     // 토큰·게스트 ID·비밀값은 로그에 남기지 않고 account_id만 남긴다 (AGENTS.md §4.3).
-    [LoggerMessage(Level = LogLevel.Information, Message = "Guest account created. AccountId={AccountId}")]
+    // 요청마다 찍히는 로그이므로 Debug 레벨로 둔다 (AGENTS.md §4.2.1).
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Guest account created. AccountId={AccountId}")]
     private static partial void LogGuestAccountCreated(ILogger logger, long accountId);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Session issue failed after guest account creation; deleting account. AccountId={AccountId}")]
+    private static partial void LogSessionIssueFailedAfterCreate(ILogger logger, Exception exception, long accountId);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Guest logged in. AccountId={AccountId}")]
     private static partial void LogGuestLoggedIn(ILogger logger, long accountId);

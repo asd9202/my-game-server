@@ -17,8 +17,11 @@
   },
   "RateLimiting": {
     "Login": {
-      "PermitLimit": 10,
+      "PermitLimit": 60,
       "WindowSeconds": 60
     }
+  },
+  "ForwardedHeaders": {
+    "Enabled": true
   }
 }

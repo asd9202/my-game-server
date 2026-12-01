@@ -23,5 +23,8 @@
       "PermitLimit": 30,
       "WindowSeconds": 60
     }
+  },
+  "ForwardedHeaders": {
+    "Enabled": false
   }
 }

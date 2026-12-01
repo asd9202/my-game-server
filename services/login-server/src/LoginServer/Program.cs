@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.Options;
 using MyGame.LoginServer.Accounts;
 using MyGame.LoginServer.Auth;
@@ -6,7 +7,7 @@ using MyGame.LoginServer.Http;
 using MyGame.LoginServer.Options;
 using MyGame.LoginServer.Sessions;
 using Npgsql;
-using StackExchange.Redis;
+using IPNetwork = System.Net.IPNetwork;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -50,19 +51,30 @@ builder.Services.AddOptions<LoginRateLimitOptions>()
 // NpgsqlDataSource는 커넥션 풀을 가진 앱 전체 공용 객체다. 만들 때는 접속하지 않고 첫 쿼리 때 연결한다.
 builder.Services.AddSingleton(sp =>
     NpgsqlDataSource.Create(sp.GetRequiredService<IOptions<ConnectionStringsOptions>>().Value.Postgres));
-// ConnectionMultiplexer도 앱 전체에서 하나를 공유한다(내부에서 명령을 다중화하므로 요청마다 만들지 않는다).
-// AbortOnConnectFail=false: Valkey가 잠시 내려가 있어도 예외 대신 백그라운드에서 재연결을 시도한다.
-builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
-{
-    var configuration = ConfigurationOptions.Parse(
-        sp.GetRequiredService<IOptions<ConnectionStringsOptions>>().Value.Valkey);
-    configuration.AbortOnConnectFail = false;
-    return ConnectionMultiplexer.Connect(configuration);
-});
+builder.Services.AddSingleton<ValkeyConnection>();
 builder.Services.AddSingleton<IAccountRepository, PostgresAccountRepository>();
 builder.Services.AddSingleton<ISessionStore, ValkeySessionStore>();
 builder.Services.AddSingleton<GuestLoginService>();
 builder.Services.AddLoginRateLimiter();
+
+builder.Services.AddOptions<ForwardedHeadersSettings>()
+    .BindConfiguration(ForwardedHeadersSettings.SectionName)
+    .Validate(
+        o => !o.Enabled || (o.KnownNetworks.Length > 0 && o.KnownNetworks.All(n => IPNetwork.TryParse(n, out _))),
+        $"{ForwardedHeadersSettings.SectionName}:Enabled 이면 KnownNetworks 에 올바른 CIDR 을 하나 이상 지정해야 합니다.")
+    .ValidateOnStart();
+builder.Services.AddOptions<ForwardedHeadersOptions>()
+    .Configure<IOptions<ForwardedHeadersSettings>>((options, settings) =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+        // 기본값(루프백만 신뢰)을 비우고 설정한 프록시 네트워크만 신뢰한다.
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+        foreach (var network in settings.Value.KnownNetworks)
+        {
+            options.KnownIPNetworks.Add(IPNetwork.Parse(network));
+        }
+    });
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddHealthChecks();
@@ -70,6 +82,12 @@ builder.Services.AddHealthChecks();
 builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = false);
 
 var app = builder.Build();
+
+// 레이트 리밋이 실제 클라이언트 IP를 보도록 가장 먼저 복원한다.
+if (app.Services.GetRequiredService<IOptions<ForwardedHeadersSettings>>().Value.Enabled)
+{
+    app.UseForwardedHeaders();
+}
 
 app.UseMiddleware<RequestBodyLimitMiddleware>();
 app.UseRateLimiter();

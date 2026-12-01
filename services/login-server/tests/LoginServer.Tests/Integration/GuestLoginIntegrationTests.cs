@@ -1,4 +1,5 @@
 using System.Net;
+using MyGame.LoginServer.Accounts;
 using MyGame.LoginServer.Sessions;
 using MyGame.Protocol.Common.V1;
 using MyGame.Protocol.Login.V1;
@@ -58,6 +59,25 @@ public sealed class GuestLoginIntegrationTests(DataStoreLoginServerFactory facto
     {
         using var client = factory.CreateClient();
         var created = await CreateGuestAsync(client);
+        // 계정 생성 때도 두 시각이 채워지므로, 과거 값으로 되돌려 두어야 재로그인이 실제로 갱신했는지 확인할 수 있다.
+        var past = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        await using (var db = await OpenDbAsync())
+        {
+            await using var reset = new NpgsqlCommand(
+                """
+                WITH reset_identity AS (
+                    UPDATE account_identities SET last_used_at = @past
+                    WHERE provider = 2 AND provider_subject = @guest_id
+                    RETURNING account_id
+                )
+                UPDATE accounts SET last_login_at = @past
+                WHERE account_id = (SELECT account_id FROM reset_identity)
+                """,
+                db);
+            reset.Parameters.AddWithValue("past", past);
+            reset.Parameters.AddWithValue("guest_id", created.GuestId);
+            Assert.Equal(1, await reset.ExecuteNonQueryAsync(Ct));
+        }
 
         using var response = await client.PostAsync(
             GuestPath,
@@ -71,12 +91,33 @@ public sealed class GuestLoginIntegrationTests(DataStoreLoginServerFactory facto
         Assert.Empty(login.GuestSecret);
         Assert.NotEqual(created.SessionToken, login.SessionToken);
 
-        await using var db = await OpenDbAsync();
+        await using var check = await OpenDbAsync();
         await using var query = new NpgsqlCommand(
-            "SELECT last_used_at IS NOT NULL FROM account_identities WHERE provider = 2 AND provider_subject = @guest_id",
-            db);
+            """
+            SELECT i.last_used_at > @past AND a.last_login_at > @past
+            FROM account_identities AS i JOIN accounts AS a ON a.account_id = i.account_id
+            WHERE i.provider = 2 AND i.provider_subject = @guest_id
+            """,
+            check);
+        query.Parameters.AddWithValue("past", past);
         query.Parameters.AddWithValue("guest_id", created.GuestId);
         Assert.Equal(true, await query.ExecuteScalarAsync(Ct));
+    }
+
+    [Fact]
+    public async Task DeleteUnusedAccount_RemovesAccountAndIdentity()
+    {
+        using var client = factory.CreateClient();
+        var created = await CreateGuestAsync(client);
+        await using var dataSource = NpgsqlDataSource.Create(factory.PostgresConnectionString);
+        var repository = new PostgresAccountRepository(dataSource);
+        var identity = await repository.FindGuestAsync(created.GuestId, Ct);
+        Assert.NotNull(identity);
+
+        await repository.DeleteUnusedAccountAsync(identity.AccountId, Ct);
+
+        // 로그인 수단은 FK ON DELETE CASCADE로 함께 지워져야 한다.
+        Assert.Null(await repository.FindGuestAsync(created.GuestId, Ct));
     }
 
     [Fact]

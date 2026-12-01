@@ -13,6 +13,9 @@ public static class AuthEndpoints
     {
         var group = app.MapGroup("/v1/auth");
         group.MapProtobufPost<GuestLoginRequest, GuestLoginResponse>("/guest", GuestLoginAsync)
+            // 400은 두 가지다: 요청 내용 오류(INVALID_REQUEST, TERMS_NOT_AGREED)는 ErrorResponse 바디가 있고,
+            // protobuf 역직렬화 실패는 바인딩 단계에서 바디 없이 400만 응답한다.
+            .Produces<ErrorResponse>(StatusCodes.Status400BadRequest, ProtobufMediaType.Value)
             .Produces<ErrorResponse>(StatusCodes.Status401Unauthorized, ProtobufMediaType.Value)
             .Produces<ErrorResponse>(StatusCodes.Status403Forbidden, ProtobufMediaType.Value)
             .Produces<ErrorResponse>(StatusCodes.Status429TooManyRequests, ProtobufMediaType.Value)

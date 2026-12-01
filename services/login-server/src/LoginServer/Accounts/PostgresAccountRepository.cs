@@ -20,6 +20,8 @@ public sealed class PostgresAccountRepository(NpgsqlDataSource dataSource) : IAc
         RETURNING account_id
         """;
 
+    private const string DeleteAccountSql = "DELETE FROM accounts WHERE account_id = @AccountId";
+
     private const string FindGuestSql = """
         SELECT i.account_id, i.credential_hash, a.status, a.suspended_until, a.deleted_at
         FROM account_identities AS i
@@ -60,6 +62,13 @@ public sealed class PostgresAccountRepository(NpgsqlDataSource dataSource) : IAc
         };
         return await connection.ExecuteScalarAsync<long>(
             new CommandDefinition(CreateGuestSql, parameters, cancellationToken: cancellationToken));
+    }
+
+    public async Task DeleteUnusedAccountAsync(long accountId, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await connection.ExecuteAsync(new CommandDefinition(
+            DeleteAccountSql, new { AccountId = accountId }, cancellationToken: cancellationToken));
     }
 
     public async Task<GuestIdentity?> FindGuestAsync(string guestId, CancellationToken cancellationToken)

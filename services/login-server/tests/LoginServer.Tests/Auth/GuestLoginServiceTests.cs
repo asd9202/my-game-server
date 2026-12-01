@@ -59,6 +59,31 @@ public sealed class GuestLoginServiceTests
     }
 
     [Fact]
+    public async Task NewGuest_SessionIssueFails_DeletesCreatedAccountAndRethrows()
+    {
+        _sessions.FailWith = new InvalidOperationException("valkey down");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _service.LoginAsync(new GuestLoginRequest { AgreeTerms = true }, Ct));
+
+        var created = Assert.Single(_accounts.Created);
+        Assert.Equal(created.AccountId, Assert.Single(_accounts.Deleted));
+    }
+
+    [Fact]
+    public async Task ExistingGuest_SessionIssueFails_DoesNotRecordLogin()
+    {
+        _accounts.AddGuest("guest-1", "secret-1");
+        _sessions.FailWith = new InvalidOperationException("valkey down");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => _service.LoginAsync(new GuestLoginRequest { GuestId = "guest-1", GuestSecret = "secret-1" }, Ct));
+
+        Assert.Empty(_accounts.RecordedLogins);
+        Assert.Empty(_accounts.Deleted);
+    }
+
+    [Fact]
     public async Task NewGuest_WithMarketing_StoresMarketingAgreement()
     {
         await _service.LoginAsync(new GuestLoginRequest { AgreeTerms = true, AgreeMarketing = true }, Ct);
@@ -189,6 +214,8 @@ public sealed class GuestLoginServiceTests
 
         public List<(long AccountId, DateTimeOffset At)> RecordedLogins { get; } = [];
 
+        public List<long> Deleted { get; } = [];
+
         public long AddGuest(
             string guestId,
             string secret,
@@ -210,6 +237,12 @@ public sealed class GuestLoginServiceTests
             return Task.FromResult(accountId);
         }
 
+        public Task DeleteUnusedAccountAsync(long accountId, CancellationToken cancellationToken)
+        {
+            Deleted.Add(accountId);
+            return Task.CompletedTask;
+        }
+
         public Task<GuestIdentity?> FindGuestAsync(string guestId, CancellationToken cancellationToken) =>
             Task.FromResult(_guests.GetValueOrDefault(guestId));
 
@@ -224,8 +257,15 @@ public sealed class GuestLoginServiceTests
     {
         public List<(string Token, long AccountId, TimeSpan Ttl)> Created { get; } = [];
 
+        public Exception? FailWith { get; set; }
+
         public Task CreateAsync(string token, long accountId, TimeSpan ttl, CancellationToken cancellationToken)
         {
+            if (FailWith is not null)
+            {
+                return Task.FromException(FailWith);
+            }
+
             Created.Add((token, accountId, ttl));
             return Task.CompletedTask;
         }

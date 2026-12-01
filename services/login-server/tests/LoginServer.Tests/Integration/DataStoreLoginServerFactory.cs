@@ -41,8 +41,9 @@ public sealed class DataStoreLoginServerFactory : WebApplicationFactory<Program>
 
     public async ValueTask InitializeAsync()
     {
-        await Task.WhenAll(_postgres.StartAsync(), _valkey.StartAsync());
-        await ApplyMigrationsAsync();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await Task.WhenAll(_postgres.StartAsync(cancellationToken), _valkey.StartAsync(cancellationToken));
+        await ApplyMigrationsAsync(cancellationToken);
     }
 
     public override async ValueTask DisposeAsync()
@@ -64,17 +65,17 @@ public sealed class DataStoreLoginServerFactory : WebApplicationFactory<Program>
     }
 
     // 마이그레이션 도구는 아직 미정(AGENTS.md §0)이므로, 파일명(V0001__...) 순서대로 SQL을 그대로 실행한다.
-    private async Task ApplyMigrationsAsync()
+    private async Task ApplyMigrationsAsync(CancellationToken cancellationToken)
     {
         var directory = Path.Combine(TestRepository.Root, "deploy", "db", "migrations");
         var files = Directory.GetFiles(directory, "V*.sql").Order(StringComparer.Ordinal);
 
         await using var connection = new NpgsqlConnection(PostgresConnectionString);
-        await connection.OpenAsync();
+        await connection.OpenAsync(cancellationToken);
         foreach (var file in files)
         {
-            await using var command = new NpgsqlCommand(await File.ReadAllTextAsync(file), connection);
-            await command.ExecuteNonQueryAsync();
+            await using var command = new NpgsqlCommand(await File.ReadAllTextAsync(file, cancellationToken), connection);
+            await command.ExecuteNonQueryAsync(cancellationToken);
         }
     }
 }
