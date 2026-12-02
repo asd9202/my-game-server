@@ -48,6 +48,21 @@ public sealed class FileGuestCredentialStoreTests : IDisposable
         Assert.Equal(credential, await reopened.FindAsync("default", Ct));
     }
 
+    // 한 호스트에서 경로로 환경을 나누는 경우(리버스 프록시) 경로가 다르면 다른 서버다. 끝 '/'와 쿼리는 같은 서버로 본다.
+    [Fact]
+    public async Task ServersWithDifferentPaths_AreSeparated_ButTrailingSlashAndQueryAreIgnored()
+    {
+        var dev = new FileGuestCredentialStore(_filePath, new Uri("http://localhost:5080/dev/"));
+        var qa = new FileGuestCredentialStore(_filePath, new Uri("http://localhost:5080/qa/"));
+        await dev.SaveAsync("default", new GuestCredential("guest-dev", "secret-dev"), Ct);
+
+        Assert.Null(await qa.FindAsync("default", Ct));
+        Assert.Null(await new FileGuestCredentialStore(_filePath, _localServer).FindAsync("default", Ct));
+
+        var sameDev = new FileGuestCredentialStore(_filePath, new Uri("http://localhost:5080/dev?x=1"));
+        Assert.Equal("guest-dev", (await sameDev.FindAsync("default", Ct))!.GuestId);
+    }
+
     [Fact]
     public async Task Credentials_AreSeparatedByProfileAndServer()
     {

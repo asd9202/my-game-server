@@ -25,8 +25,10 @@ public sealed class FileGuestCredentialStore(string filePath, Uri loginServer) :
 
     private static readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    // 경로·쿼리를 떼어 낸 "scheme://host:port"를 키로 쓴다. 같은 서버를 'http://localhost:5080'과 '.../'로 적어도 같은 키가 된다.
-    private readonly string _serverKey = loginServer.GetLeftPart(UriPartial.Authority);
+    // 쿼리·프래그먼트를 떼어 낸 "scheme://host:port/path"를 끝 '/' 없이 키로 쓴다.
+    // 경로까지 넣는 이유: 한 호스트에서 '/dev/', '/qa/'처럼 경로로 환경을 나누면 서로 다른 서버(다른 DB)이기 때문이다.
+    // 끝 '/'를 떼므로 'http://localhost:5080'과 'http://localhost:5080/'은 같은 키가 된다.
+    private readonly string _serverKey = loginServer.GetLeftPart(UriPartial.Path).TrimEnd('/');
 
     /// <summary>기본 저장 위치: <c>~/.mygame/dummy-client/guest-credentials.json</c>.</summary>
     public static string DefaultFilePath => Path.Combine(

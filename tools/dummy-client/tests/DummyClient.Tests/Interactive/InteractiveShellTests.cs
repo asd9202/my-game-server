@@ -152,6 +152,33 @@ public sealed class InteractiveShellTests : IDisposable
         await run;
     }
 
+    // 새 게스트를 저장하는 도중 Ctrl+C를 연타해도 강제 종료(false)하지 않고 저장이 끝날 때까지 미룬다. 끝나면 결과가 그대로 나온다.
+    [Fact]
+    public async Task RepeatedCancelWhileSavingCredential_IsDeferredUntilSaved()
+    {
+        var store = new BlockingSaveStore();
+        var session = new ClientSession(new LoginApiClient(_http), store, Profile, TimeProvider.System);
+        using var output = new StringWriter();
+        using var input = new StringReader("login guest");
+        var shell = new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(session, output), input);
+
+        var run = shell.RunAsync(Ct);
+        await store.SaveStarted.Task.WaitAsync(Ct);
+
+        Assert.True(session.IsSavingCredential);
+        Assert.True(shell.CancelRunningCommand());
+        Assert.True(shell.CancelRunningCommand());
+
+        store.ReleaseSave.SetResult();
+        await run;
+
+        Assert.False(session.IsSavingCredential);
+        Assert.False(shell.CancelRunningCommand());
+        var text = output.ToString();
+        Assert.Contains("게스트 ID: guest-1", text, StringComparison.Ordinal);
+        Assert.NotNull(await store.FindAsync(Profile, Ct));
+    }
+
     // 로그인·저장이 끝난 뒤 들어온 Ctrl+C 때문에 성공 결과가 "취소"로 보이면 안 된다.
     [Fact]
     public async Task CancelAfterGuestSaved_StillReportsSuccessAndGuestId()
@@ -281,6 +308,27 @@ public sealed class InteractiveShellTests : IDisposable
         {
             await _inner.SaveAsync(profile, credential, cancellationToken);
             OnSaved?.Invoke();
+        }
+
+        public Task<bool> RemoveAsync(string profile, CancellationToken cancellationToken) => _inner.RemoveAsync(profile, cancellationToken);
+    }
+
+    // 저장을 ReleaseSave가 끝날 때까지 붙잡아 "저장 중" 상태를 만든다.
+    private sealed class BlockingSaveStore : IGuestCredentialStore
+    {
+        private readonly InMemoryGuestCredentialStore _inner = new();
+
+        public TaskCompletionSource SaveStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource ReleaseSave { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<GuestCredential?> FindAsync(string profile, CancellationToken cancellationToken) => _inner.FindAsync(profile, cancellationToken);
+
+        public async Task SaveAsync(string profile, GuestCredential credential, CancellationToken cancellationToken)
+        {
+            SaveStarted.SetResult();
+            await ReleaseSave.Task;
+            await _inner.SaveAsync(profile, credential, cancellationToken);
         }
 
         public Task<bool> RemoveAsync(string profile, CancellationToken cancellationToken) => _inner.RemoveAsync(profile, cancellationToken);

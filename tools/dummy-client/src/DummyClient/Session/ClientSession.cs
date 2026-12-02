@@ -13,7 +13,15 @@ namespace MyGame.DummyClient.Session;
 /// </remarks>
 public sealed class ClientSession(LoginApiClient loginApi, IGuestCredentialStore guestCredentials, string profile, TimeProvider timeProvider)
 {
+    private int _savingCredential;
+
     public string Profile => profile;
+
+    /// <summary>
+    /// 새 게스트의 자격 증명을 저장하는 중인지. 다른 스레드(Ctrl+C 처리기)에서 읽는다.
+    /// 이때 프로세스가 끝나면 서버에서 한 번만 주는 비밀값을 잃으므로, 강제 종료를 저장이 끝날 때까지 미루는 데 쓴다.
+    /// </summary>
+    public bool IsSavingCredential => Volatile.Read(ref _savingCredential) > 0;
 
     /// <summary>현재 세션. 로그인하지 않았거나 마지막 로그인 시도가 실패했으면 null.</summary>
     public AuthSession? Auth { get; private set; }
@@ -58,6 +66,7 @@ public sealed class ClientSession(LoginApiClient loginApi, IGuestCredentialStore
         {
             // 서버는 비밀값 원문을 이 응답에서 한 번만 준다. 저장하지 않으면 이 게스트로는 다시 로그인할 수 없다.
             // 이 경우를 일반 파일 오류와 구분해 알리고, 취소는 저장 도중이라도 끝까지 마치도록 None을 쓴다.
+            Interlocked.Increment(ref _savingCredential);
             try
             {
                 await guestCredentials.SaveAsync(
@@ -66,6 +75,10 @@ public sealed class ClientSession(LoginApiClient loginApi, IGuestCredentialStore
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 throw new GuestCredentialSaveException(response.GuestId, ex);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _savingCredential);
             }
         }
 

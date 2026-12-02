@@ -14,26 +14,31 @@ public sealed class InteractiveShell(CommandRegistry registry, CommandContext co
     private CancellationTokenSource? _runningCommand;
 
     /// <summary>
-    /// 실행 중인 명령을 취소한다(Ctrl+C 처리용, 다른 스레드에서 불러도 된다).
-    /// 취소를 요청했으면 true, 실행 중인 명령이 없거나 이미 취소를 요청한 상태면 false.
+    /// Ctrl+C 처리(다른 스레드에서 불러도 된다). 실행 중인 명령을 취소하고, 프로세스를 계속 살려 둬야 하면 true를 돌려준다.
+    /// false면 호출자(Ctrl+C 처리기)가 프로그램을 끝내게 둔다.
     /// </summary>
     /// <remarks>
-    /// <para>
-    /// 명령 도중 Ctrl+C로 프로세스가 바로 죽으면 자격 증명 파일의 임시 파일이 남고, 받은 새 게스트의 비밀값을 저장하지 못한다.
-    /// 그래서 첫 Ctrl+C는 명령만 취소하고 셸로 돌아온다. 비밀값 저장은 취소하지 않으므로(<c>ClientSession</c>) 끝까지 마친다.
-    /// 단, 서버가 계정을 만든 뒤 응답을 받는 도중에 취소되면 비밀값을 받지 못해 그 게스트는 서버에만 남는다. 클라이언트만으로는 막을 수 없는 구간이다.
-    /// </para>
-    /// <para>
-    /// 취소가 끝나지 않을 때(저장이 멈춘 경우 등) 빠져나갈 수 있도록, 이미 취소를 요청한 뒤의 Ctrl+C는 false를 돌려 프로그램을 끝내게 한다.
-    /// </para>
+    /// <list type="bullet">
+    /// <item>입력 대기 중(실행 중인 명령 없음): false. 평소처럼 종료한다.</item>
+    /// <item>첫 Ctrl+C: 명령을 취소하고 true. 프로세스가 바로 죽으면 임시 파일이 남고 받은 새 게스트의 비밀값을 저장하지 못하기 때문이다.
+    /// 비밀값 저장은 취소하지 않으므로(<c>ClientSession</c>) 끝까지 마친다.</item>
+    /// <item>이미 취소를 요청했는데 또 누름: 취소가 끝나지 않을 때 빠져나갈 수 있도록 false. 단, 비밀값을 저장하는 중이면
+    /// 습관적인 연타로 게스트를 잃지 않도록 true를 돌려 저장이 끝날 때까지 미룬다(저장이 끝나면 명령이 끝나 셸로 돌아온다).</item>
+    /// </list>
+    /// 서버가 계정을 만든 뒤 응답을 받는 도중에 취소되면 비밀값을 받지 못해 그 게스트는 서버에만 남는다. 클라이언트만으로는 막을 수 없는 구간이다.
     /// </remarks>
     public bool CancelRunningCommand()
     {
         lock (_commandLock)
         {
-            if (_runningCommand is null || _runningCommand.IsCancellationRequested)
+            if (_runningCommand is null)
             {
                 return false;
+            }
+
+            if (_runningCommand.IsCancellationRequested)
+            {
+                return context.Session.IsSavingCredential;
             }
 
             _runningCommand.Cancel();
