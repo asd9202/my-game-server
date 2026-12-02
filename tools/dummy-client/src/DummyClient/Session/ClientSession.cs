@@ -15,7 +15,7 @@ public sealed class ClientSession(LoginApiClient loginApi, IGuestCredentialStore
 {
     public string Profile => profile;
 
-    /// <summary>마지막으로 성공한 로그인의 세션. 로그인하지 않았으면 null.</summary>
+    /// <summary>현재 세션. 로그인하지 않았거나 마지막 로그인 시도가 실패했으면 null.</summary>
     public AuthSession? Auth { get; private set; }
 
     /// <summary>세션이 있고 아직 만료되지 않았는지. 서버 쪽 세션이 지워졌는지는 알 수 없다.</summary>
@@ -37,6 +37,10 @@ public sealed class ClientSession(LoginApiClient loginApi, IGuestCredentialStore
             ? new GuestLoginRequest { AgreeTerms = options.AgreeTerms, AgreeMarketing = options.AgreeMarketing }
             : new GuestLoginRequest { GuestId = stored.GuestId, GuestSecret = stored.GuestSecret };
 
+        // 요청을 보내기 직전에 이전 세션을 버린다. 실패·통신 오류 뒤에도 이전 세션이 남아 있으면 'status'가
+        // 방금 실패한 로그인과 다른 계정을 "로그인됨"으로 보여 줘 테스트 결과를 오해하게 된다.
+        // (자격 증명 파일을 읽지 못한 경우처럼 요청을 보내기 전에 실패하면 기존 세션은 그대로 둔다.)
+        Auth = null;
         var result = await loginApi.GuestLoginAsync(request, cancellationToken);
         if (!result.IsSuccess)
         {

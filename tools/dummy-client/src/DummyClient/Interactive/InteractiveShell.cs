@@ -10,6 +10,30 @@ public sealed class InteractiveShell(CommandRegistry registry, CommandContext co
 {
     private static readonly string[] _exitWords = ["exit", "quit"];
 
+    private readonly Lock _commandLock = new();
+    private CancellationTokenSource? _runningCommand;
+
+    /// <summary>
+    /// 실행 중인 명령을 취소한다(Ctrl+C 처리용, 다른 스레드에서 불러도 된다). 실행 중인 명령이 없으면 false.
+    /// </summary>
+    /// <remarks>
+    /// 명령 도중 Ctrl+C로 프로세스가 바로 죽으면 자격 증명 파일의 임시 파일이 남고, 방금 만든 게스트의 비밀값을 저장하지 못해 잃는다.
+    /// 그래서 명령만 취소하고 셸로 돌아온다. 비밀값 저장은 취소하지 않으므로(<c>ClientSession</c>) 끝까지 마친다.
+    /// </remarks>
+    public bool CancelRunningCommand()
+    {
+        lock (_commandLock)
+        {
+            if (_runningCommand is null)
+            {
+                return false;
+            }
+
+            _runningCommand.Cancel();
+            return true;
+        }
+    }
+
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         var output = context.Output;
@@ -50,15 +74,28 @@ public sealed class InteractiveShell(CommandRegistry registry, CommandContext co
     // 명령 하나가 실패해도 대화형 세션은 계속되어야 하므로, 예상 가능한 통신 오류는 메시지로 보여 주고 다음 입력을 받는다.
     private async Task ExecuteSafelyAsync(ICommand command, IReadOnlyList<string> args, CancellationToken cancellationToken)
     {
+        using var commandCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        lock (_commandLock)
+        {
+            _runningCommand = commandCts;
+        }
+
         try
         {
-            await command.ExecuteAsync(context, args, cancellationToken);
+            await command.ExecuteAsync(context, args, commandCts.Token);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException
+            && commandCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            // 소켓으로 주고받는 도중 취소되면 HttpClient가 OperationCanceledException이 아니라 HttpRequestException을 던지기도 한다.
+            // 그래서 예외 종류가 아니라 "사용자가 취소했는지"로 판단해 연결 실패로 오해하지 않게 한다.
+            await context.Output.WriteLineAsync("명령을 취소했습니다.");
         }
         catch (HttpRequestException ex)
         {
             await context.Output.WriteLineAsync($"서버에 연결하지 못했습니다: {ex.Message}");
         }
-        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (TaskCanceledException) when (!commandCts.IsCancellationRequested)
         {
             await context.Output.WriteLineAsync("요청 시간이 초과되었습니다.");
         }
@@ -75,6 +112,14 @@ public sealed class InteractiveShell(CommandRegistry registry, CommandContext co
         {
             // 자격 증명 파일 문제. 메시지에 파일 경로가 들어 있다.
             await context.Output.WriteLineAsync($"자격 증명 파일 오류: {ex.Message}");
+        }
+        finally
+        {
+            // Ctrl+C 처리기가 해제된 CTS를 건드리지 않도록 using이 해제하기 전에 비운다.
+            lock (_commandLock)
+            {
+                _runningCommand = null;
+            }
         }
     }
 }

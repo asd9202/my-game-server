@@ -10,6 +10,8 @@ public sealed class GuestLoginScenario : IScenario
 {
     public const string CreateStep = "guest:create";
     public const string ReloginStep = "guest:relogin";
+    public const string NotCreatedReason = "성공 응답이지만 새 계정이 아님";
+    public const string UnexpectedlyCreatedReason = "재로그인인데 새 계정으로 응답";
 
     public string Name => "guest-login";
 
@@ -20,8 +22,9 @@ public sealed class GuestLoginScenario : IScenario
         var created = await recorder.MeasureAsync(
             CreateStep,
             () => session.LoginAsGuestAsync(new GuestLoginOptions(CreateNew: true), cancellationToken),
-            cancellationToken);
-        if (created is not { IsSuccess: true, IsNewAccount: true })
+            cancellationToken,
+            outcome => outcome.IsNewAccount ? null : NotCreatedReason);
+        if (created is null)
         {
             return;
         }
@@ -29,6 +32,7 @@ public sealed class GuestLoginScenario : IScenario
         await recorder.MeasureAsync(
             ReloginStep,
             () => session.LoginAsGuestAsync(new GuestLoginOptions(), cancellationToken),
-            cancellationToken);
+            cancellationToken,
+            outcome => outcome.IsNewAccount ? UnexpectedlyCreatedReason : null);
     }
 }

@@ -26,6 +26,9 @@ public sealed class FakeLoginServer : HttpMessageHandler
     /// <summary>설정하면 다음 요청 한 번에 이 응답을 그대로 돌려준다.</summary>
     public Func<HttpResponseMessage>? NextResponse { get; set; }
 
+    /// <summary>모든 요청을 처리하기 전에 실행한다. 요청 도중 취소·지연 같은 상황을 만들 때 쓴다.</summary>
+    public Action? Intercept { get; set; }
+
     /// <summary>발급한 세션 토큰 전부. 출력에 토큰이 새는지 검사할 때 쓴다.</summary>
     public List<string> IssuedTokens { get; } = [];
 
@@ -55,6 +58,7 @@ public sealed class FakeLoginServer : HttpMessageHandler
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        Intercept?.Invoke();
         var path = request.RequestUri!.AbsolutePath.TrimStart('/');
         var contentType = request.Content?.Headers.ContentType?.MediaType;
         var body = request.Content is null ? [] : await request.Content.ReadAsByteArrayAsync(cancellationToken);

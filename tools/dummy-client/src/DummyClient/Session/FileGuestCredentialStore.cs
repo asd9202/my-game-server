@@ -79,11 +79,11 @@ public sealed class FileGuestCredentialStore(string filePath, Uri loginServer) :
             return new CredentialFile();
         }
 
+        CredentialFile? file;
         try
         {
             await using var stream = File.OpenRead(filePath);
-            return await JsonSerializer.DeserializeAsync<CredentialFile>(stream, _jsonOptions, cancellationToken)
-                ?? new CredentialFile();
+            file = await JsonSerializer.DeserializeAsync<CredentialFile>(stream, _jsonOptions, cancellationToken);
         }
         catch (JsonException ex)
         {
@@ -91,6 +91,41 @@ public sealed class FileGuestCredentialStore(string filePath, Uri loginServer) :
             // 그래서 읽기를 멈추고 경로를 알려 사용자가 직접 고치거나 지우게 한다.
             throw new InvalidDataException($"자격 증명 파일을 읽을 수 없습니다: {filePath} ({ex.Message})", ex);
         }
+
+        // JSON 문법은 맞아도 손으로 고치다 값이 null·빈 문자열이 될 수 있다. 그대로 쓰면 NullReferenceException이 나거나
+        // 빈 자격 증명을 서버에 보내게 되므로, 문법 오류와 같은 방식으로 경로를 알려 준다.
+        if (FindInvalidPart(file) is { } invalid)
+        {
+            throw new InvalidDataException($"자격 증명 파일을 읽을 수 없습니다: {filePath} ({invalid})");
+        }
+
+        return file!;
+    }
+
+    private static string? FindInvalidPart(CredentialFile? file)
+    {
+        if (file?.Servers is null)
+        {
+            return "servers 값이 없습니다";
+        }
+
+        foreach (var (server, profiles) in file.Servers)
+        {
+            if (profiles is null)
+            {
+                return $"servers.{server} 값이 없습니다";
+            }
+
+            foreach (var (profile, entry) in profiles)
+            {
+                if (entry is null || string.IsNullOrEmpty(entry.GuestId) || string.IsNullOrEmpty(entry.GuestSecret))
+                {
+                    return $"servers.{server}.{profile} 의 guestId 또는 guestSecret 값이 없습니다";
+                }
+            }
+        }
+
+        return null;
     }
 
     private async Task WriteAsync(CredentialFile file, CancellationToken cancellationToken)

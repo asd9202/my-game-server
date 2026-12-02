@@ -12,6 +12,9 @@ public sealed record AppOptions
     public const string DefaultProfile = "default";
     public const int DefaultTimeoutSeconds = 10;
 
+    // HttpClient.Timeout은 약 24.8일(int.MaxValue 밀리초)을 넘으면 예외를 던진다. 더미 테스트에 그렇게 긴 값은 필요 없으므로 1시간으로 막는다.
+    public const int MaxTimeoutSeconds = 3600;
+
     public const string Usage = """
         사용법: DummyClient [옵션]
 
@@ -20,7 +23,7 @@ public sealed record AppOptions
           --login-url <url>          로그인 서버 주소 (기본: http://localhost:5080)
           --profile <이름>            대화형 모드 프로필. 프로필마다 게스트를 따로 저장 (기본: default)
           --credentials-file <경로>   게스트 자격 증명 파일 (기본: ~/.mygame/dummy-client/guest-credentials.json)
-          --timeout-seconds <초>      HTTP 요청 타임아웃 (기본: 10)
+          --timeout-seconds <초>      HTTP 요청 타임아웃 (기본: 10, 최대: 3600)
           --scenario <이름>           시나리오 모드로 실행
           --count <n>                시나리오 봇 수 (기본: 1)
           --concurrency <n>          동시에 실행할 봇 수 (기본: 1)
@@ -94,6 +97,12 @@ public sealed record AppOptions
                 case "--timeout-seconds":
                     if (!TryParsePositive(name, value, out var timeout, out error))
                     {
+                        return false;
+                    }
+
+                    if (timeout > MaxTimeoutSeconds)
+                    {
+                        error = $"{name} 은 {MaxTimeoutSeconds} 이하여야 합니다: {value}";
                         return false;
                     }
 

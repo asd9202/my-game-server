@@ -11,6 +11,11 @@ public sealed class HelpCommand(CommandRegistry registry) : ICommand
 
     public async Task ExecuteAsync(CommandContext context, IReadOnlyList<string> args, CancellationToken cancellationToken)
     {
+        if (!await NoArguments.EnsureAsync(context, this, args))
+        {
+            return;
+        }
+
         foreach (var command in registry.Commands)
         {
             var signature = command.Usage.Length == 0 ? command.Name : $"{command.Name} {command.Usage}";
@@ -34,6 +39,11 @@ public sealed class StatusCommand : ICommand
 
     public async Task ExecuteAsync(CommandContext context, IReadOnlyList<string> args, CancellationToken cancellationToken)
     {
+        if (!await NoArguments.EnsureAsync(context, this, args))
+        {
+            return;
+        }
+
         var session = context.Session;
         await context.Output.WriteLineAsync($"프로필: {session.Profile}");
 
@@ -61,6 +71,11 @@ public sealed class LogoutCommand : ICommand
 
     public async Task ExecuteAsync(CommandContext context, IReadOnlyList<string> args, CancellationToken cancellationToken)
     {
+        if (!await NoArguments.EnsureAsync(context, this, args))
+        {
+            return;
+        }
+
         context.Session.Logout();
         await context.Output.WriteLineAsync("로그아웃했습니다.");
     }

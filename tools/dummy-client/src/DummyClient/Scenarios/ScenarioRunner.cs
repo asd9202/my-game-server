@@ -38,7 +38,17 @@ public sealed class ScenarioRunner(LoginApiClient loginApi, TimeProvider timePro
                 gate.Release();
             }
         });
-        await Task.WhenAll(bots);
+        try
+        {
+            await Task.WhenAll(bots);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // 긴 부하 테스트를 중간에 멈춰도 그때까지 끝난 단계의 측정값은 보여 준다. 취소 자체는 호출자에게 그대로 알린다.
+            await output.WriteLineAsync("취소됨: 지금까지 끝난 단계만 집계합니다.");
+            await WriteSummaryAsync(recorder.Records);
+            throw;
+        }
 
         await WriteSummaryAsync(recorder.Records);
         return recorder.Records.All(r => r.Succeeded);

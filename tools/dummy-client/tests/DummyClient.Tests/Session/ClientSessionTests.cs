@@ -99,6 +99,31 @@ public sealed class ClientSessionTests : IDisposable
         Assert.Equal(unknown, await _store.FindAsync(Profile, Ct));
     }
 
+    // 실패한 로그인 뒤에 이전 계정의 세션이 "로그인됨"으로 남아 있으면 테스트 결과를 오해하게 된다.
+    [Fact]
+    public async Task FailedLogin_ClearsPreviousSession()
+    {
+        await _session.LoginAsGuestAsync(new GuestLoginOptions(), Ct);
+        Assert.True(_session.IsLoggedIn);
+
+        var outcome = await _session.LoginAsGuestAsync(new GuestLoginOptions(CreateNew: true, AgreeTerms: false), Ct);
+
+        Assert.False(outcome.IsSuccess);
+        Assert.Null(_session.Auth);
+        Assert.False(_session.IsLoggedIn);
+    }
+
+    [Fact]
+    public async Task NetworkErrorDuringLogin_ClearsPreviousSession()
+    {
+        await _session.LoginAsGuestAsync(new GuestLoginOptions(), Ct);
+        _server.NextResponse = () => throw new HttpRequestException("connection refused");
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => _session.LoginAsGuestAsync(new GuestLoginOptions(), Ct));
+
+        Assert.Null(_session.Auth);
+    }
+
     [Fact]
     public async Task Logout_ClearsLocalSession_ButKeepsCredential()
     {

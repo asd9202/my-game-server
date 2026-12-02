@@ -1,3 +1,6 @@
+using System.Globalization;
+using MyGame.DummyClient.Network;
+
 namespace MyGame.DummyClient.Tests;
 
 public sealed class AppOptionsTests
@@ -40,6 +43,8 @@ public sealed class AppOptionsTests
     [InlineData("--count", "0")]
     [InlineData("--count", "-1")]
     [InlineData("--concurrency", "abc")]
+    [InlineData("--timeout-seconds", "3601")]
+    [InlineData("--timeout-seconds", "3000000")]
     [InlineData("--login-url", "localhost:5080")]
     [InlineData("--login-url", "ftp://localhost")]
     [InlineData("--unknown", "x")]
@@ -47,6 +52,15 @@ public sealed class AppOptionsTests
     {
         Assert.False(AppOptions.TryParse([name, value], out _, out var error));
         Assert.NotNull(error);
+    }
+
+    [Fact]
+    public void MaxTimeout_IsAccepted_AndUsableByHttpClient()
+    {
+        Assert.True(AppOptions.TryParse(["--timeout-seconds", AppOptions.MaxTimeoutSeconds.ToString(CultureInfo.InvariantCulture)], out var options, out _));
+
+        using var client = LoginApiClient.CreateHttpClient(AppOptions.DefaultLoginUrl, TimeSpan.FromSeconds(options.TimeoutSeconds));
+        Assert.Equal(TimeSpan.FromSeconds(AppOptions.MaxTimeoutSeconds), client.Timeout);
     }
 
     [Fact]

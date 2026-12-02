@@ -11,6 +11,11 @@ public sealed class GuestShowCommand : ICommand
 
     public async Task ExecuteAsync(CommandContext context, IReadOnlyList<string> args, CancellationToken cancellationToken)
     {
+        if (!await NoArguments.EnsureAsync(context, this, args))
+        {
+            return;
+        }
+
         var stored = await context.Session.FindStoredGuestAsync(cancellationToken);
         await context.Output.WriteLineAsync(stored is null
             ? $"프로필 '{context.Session.Profile}'에 저장된 게스트가 없습니다."
@@ -31,6 +36,11 @@ public sealed class GuestForgetCommand : ICommand
 
     public async Task ExecuteAsync(CommandContext context, IReadOnlyList<string> args, CancellationToken cancellationToken)
     {
+        if (!await NoArguments.EnsureAsync(context, this, args))
+        {
+            return;
+        }
+
         var removed = await context.Session.ForgetStoredGuestAsync(cancellationToken);
         await context.Output.WriteLineAsync(removed
             ? $"프로필 '{context.Session.Profile}'의 게스트 자격 증명을 지웠습니다."

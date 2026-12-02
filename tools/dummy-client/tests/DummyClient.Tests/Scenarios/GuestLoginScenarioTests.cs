@@ -3,6 +3,7 @@ using MyGame.DummyClient.Network;
 using MyGame.DummyClient.Scenarios;
 using MyGame.DummyClient.Tests.Support;
 using MyGame.Protocol.Common.V1;
+using MyGame.Protocol.Login.V1;
 
 namespace MyGame.DummyClient.Tests.Scenarios;
 
@@ -68,6 +69,59 @@ public sealed class GuestLoginScenarioTests : IDisposable
 
         Assert.False(succeeded);
         Assert.Contains("실패 1건: 연결 실패", _output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CreateResponseThatIsNotNewAccount_IsRecordedAsFailure()
+    {
+        _server.NextResponse = () => FakeLoginServer.Ok(new GuestLoginResponse
+        {
+            SessionToken = "token-x",
+            SessionExpiresAtUnixMs = FakeLoginServer.SessionExpiresAt.ToUnixTimeMilliseconds(),
+            GatewayEndpoint = FakeLoginServer.GatewayEndpoint,
+            GuestId = "guest-x",
+            IsNewAccount = false,
+        });
+
+        var succeeded = await _runner.RunAsync(new GuestLoginScenario(), count: 1, concurrency: 1, Ct);
+
+        Assert.False(succeeded);
+        Assert.Single(_server.Requests);
+        var output = _output.ToString();
+        Assert.Contains($"{GuestLoginScenario.CreateStep}: 성공 0/1", output, StringComparison.Ordinal);
+        Assert.Contains($"실패 1건: {GuestLoginScenario.NotCreatedReason}", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancel_PrintsSummaryOfFinishedSteps_ThenThrows(bool failsWithHttpError)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var requests = 0;
+        _server.Intercept = () =>
+        {
+            // 두 번째 요청(첫 봇의 재로그인)이 들어오는 순간 취소한다. 첫 봇의 생성 단계는 이미 기록된 상태다.
+            if (Interlocked.Increment(ref requests) == 2)
+            {
+                cts.Cancel();
+                if (failsWithHttpError)
+                {
+                    // 실제 소켓 통신 중 취소되면 HttpClient가 이 예외를 던지기도 한다. 연결 실패로 집계되면 안 된다.
+                    throw new HttpRequestException("An error occurred while sending the request.");
+                }
+
+                cts.Token.ThrowIfCancellationRequested();
+            }
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => _runner.RunAsync(new GuestLoginScenario(), count: 5, concurrency: 1, cts.Token));
+
+        var output = _output.ToString();
+        Assert.Contains("취소됨", output, StringComparison.Ordinal);
+        Assert.Contains($"{GuestLoginScenario.CreateStep}: 성공 1/1", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("연결 실패", output, StringComparison.Ordinal);
     }
 
     [Fact]

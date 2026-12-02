@@ -53,6 +53,26 @@ public sealed class CredentialFailureTests : IDisposable
         Assert.Equal("{ not json", await File.ReadAllTextAsync(_filePath, Ct));
     }
 
+    // JSON 문법은 맞지만 값이 비어 있는 파일(손으로 고치다 생길 수 있다). 예전에는 NullReferenceException으로 셸이 죽었다.
+    [Theory]
+    [InlineData("null")]
+    [InlineData("""{ "servers": null }""")]
+    [InlineData("""{ "servers": { "http://login.test": null } }""")]
+    [InlineData("""{ "servers": { "http://login.test": { "default": null } } }""")]
+    [InlineData("""{ "servers": { "http://login.test": { "default": { "guestId": "guest-1" } } } }""")]
+    public async Task FileWithMissingValues_IsReportedWithPath_AndShellContinues(string content)
+    {
+        await File.WriteAllTextAsync(_filePath, content, Ct);
+        var store = new FileGuestCredentialStore(_filePath, FakeLoginServer.BaseAddress);
+
+        var output = await RunShellAsync(store, "guest show", "login guest", "guest forget", "status");
+
+        Assert.Contains($"자격 증명 파일을 읽을 수 없습니다: {_filePath}", output, StringComparison.Ordinal);
+        Assert.Contains("로그인하지 않음", output, StringComparison.Ordinal);
+        Assert.Empty(_server.Requests);
+        Assert.Equal(content, await File.ReadAllTextAsync(_filePath, Ct));
+    }
+
     [Fact]
     public async Task SaveFailureAfterCreate_KeepsSession_AndWarnsThatSecretIsLost()
     {

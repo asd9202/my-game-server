@@ -91,6 +91,46 @@ public sealed class InteractiveShellTests : IDisposable
         Assert.Empty(_server.Requests);
     }
 
+    // 인자를 받지 않는 명령도 모르는 인자는 거부한다. 무시하면 'guest forget --dry-run'이 실제로 지워 버린다.
+    [Fact]
+    public async Task ArgumentToArgumentlessCommand_IsRejected_WithoutRunningIt()
+    {
+        var output = await RunAsync("login guest", "guest forget --dry-run", "logout now", "status");
+
+        Assert.Contains("알 수 없는 인자: --dry-run", output, StringComparison.Ordinal);
+        Assert.Contains("알 수 없는 인자: now", output, StringComparison.Ordinal);
+        Assert.NotNull(await _store.FindAsync(Profile, Ct));
+        Assert.Contains("로그인됨 (Guest)", output, StringComparison.Ordinal);
+    }
+
+    // 실제 소켓 통신 중 취소되면 HttpClient가 HttpRequestException을 던지기도 한다. 이것도 연결 실패가 아니라 취소로 보여야 한다.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancelRunningCommand_StopsOnlyThatCommand_AndShellContinues(bool failsWithHttpError)
+    {
+        var registry = CommandRegistry.CreateDefault();
+        var blocking = new BlockingCommand(failsWithHttpError);
+        registry.Register(blocking);
+        using var output = new StringWriter();
+        using var input = new StringReader("block\nstatus");
+        var shell = new InteractiveShell(registry, new CommandContext(_session, output), input);
+
+        // 입력을 기다리는 중(실행 중인 명령 없음)에는 취소할 것이 없다 → Ctrl+C가 프로그램을 끝낸다.
+        Assert.False(shell.CancelRunningCommand());
+
+        var run = shell.RunAsync(Ct);
+        await blocking.Started.Task.WaitAsync(Ct);
+        Assert.True(shell.CancelRunningCommand());
+        await run;
+
+        var text = output.ToString();
+        Assert.Contains("명령을 취소했습니다.", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("서버에 연결하지 못했습니다", text, StringComparison.Ordinal);
+        Assert.Contains("로그인하지 않음", text, StringComparison.Ordinal);
+        Assert.False(shell.CancelRunningCommand());
+    }
+
     [Fact]
     public async Task UnknownCommand_PointsToHelp()
     {
@@ -138,6 +178,30 @@ public sealed class InteractiveShellTests : IDisposable
         foreach (var command in CommandRegistry.CreateDefault().Commands)
         {
             Assert.Contains(command.Name, output, StringComparison.Ordinal);
+        }
+    }
+
+    private sealed class BlockingCommand(bool failsWithHttpError) : ICommand
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string Name => "block";
+
+        public string Usage => "";
+
+        public string Description => "취소될 때까지 기다리는 테스트용 명령";
+
+        public async Task ExecuteAsync(CommandContext context, IReadOnlyList<string> args, CancellationToken cancellationToken)
+        {
+            Started.SetResult();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException) when (failsWithHttpError)
+            {
+                throw new HttpRequestException("An error occurred while sending the request.");
+            }
         }
     }
 }
