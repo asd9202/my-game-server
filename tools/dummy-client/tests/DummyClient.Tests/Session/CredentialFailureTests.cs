@@ -58,9 +58,7 @@ public sealed class CredentialFailureTests : IDisposable
     [InlineData("null")]
     [InlineData("""{ "servers": null }""")]
     [InlineData("""{ "servers": { "http://login.test": null } }""")]
-    [InlineData("""{ "servers": { "http://login.test": { "default": null } } }""")]
-    [InlineData("""{ "servers": { "http://login.test": { "default": { "guestId": "guest-1" } } } }""")]
-    public async Task FileWithMissingValues_IsReportedWithPath_AndShellContinues(string content)
+    public async Task FileWithMissingStructure_IsReportedWithPath_AndShellContinues(string content)
     {
         await File.WriteAllTextAsync(_filePath, content, Ct);
         var store = new FileGuestCredentialStore(_filePath, FakeLoginServer.BaseAddress);
@@ -71,6 +69,40 @@ public sealed class CredentialFailureTests : IDisposable
         Assert.Contains("로그인하지 않음", output, StringComparison.Ordinal);
         Assert.Empty(_server.Requests);
         Assert.Equal(content, await File.ReadAllTextAsync(_filePath, Ct));
+    }
+
+    // 현재 프로필의 항목이 비어 있으면 그 사실을 알리고, 'guest forget'으로 지운 뒤 새 게스트를 만들 수 있어야 한다.
+    [Theory]
+    [InlineData("""{ "servers": { "http://login.test": { "default": null } } }""")]
+    [InlineData("""{ "servers": { "http://login.test": { "default": { "guestId": "guest-1" } } } }""")]
+    public async Task InvalidEntryForCurrentProfile_IsReported_AndCanBeForgotten(string content)
+    {
+        await File.WriteAllTextAsync(_filePath, content, Ct);
+        var store = new FileGuestCredentialStore(_filePath, FakeLoginServer.BaseAddress);
+
+        var output = await RunShellAsync(store, "login guest", "guest forget", "login guest");
+
+        Assert.Contains($"자격 증명 파일을 읽을 수 없습니다: {_filePath}", output, StringComparison.Ordinal);
+        Assert.Contains("guest forget", output, StringComparison.Ordinal);
+        Assert.Contains("게스트 자격 증명을 지웠습니다.", output, StringComparison.Ordinal);
+        Assert.Contains("새 계정 생성 + 로그인 성공", output, StringComparison.Ordinal);
+        Assert.Single(_server.Requests);
+        Assert.NotNull(await store.FindAsync("default", Ct));
+    }
+
+    // 다른 프로필의 항목이 잘못돼도 현재 프로필은 그대로 쓸 수 있고, 그 항목은 손대지 않는다.
+    [Fact]
+    public async Task InvalidEntryForOtherProfile_DoesNotBlockCurrentProfile()
+    {
+        await File.WriteAllTextAsync(_filePath, """{ "servers": { "http://login.test": { "alice": { "guestId": "" } } } }""", Ct);
+        var store = new FileGuestCredentialStore(_filePath, FakeLoginServer.BaseAddress);
+
+        var output = await RunShellAsync(store, "login guest", "guest show");
+
+        Assert.DoesNotContain("자격 증명 파일", output, StringComparison.Ordinal);
+        Assert.Contains("게스트 ID: guest-1", output, StringComparison.Ordinal);
+        await Assert.ThrowsAsync<InvalidDataException>(
+            () => new FileGuestCredentialStore(_filePath, FakeLoginServer.BaseAddress).FindAsync("alice", Ct));
     }
 
     [Fact]

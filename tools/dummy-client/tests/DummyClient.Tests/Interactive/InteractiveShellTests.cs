@@ -131,6 +131,46 @@ public sealed class InteractiveShellTests : IDisposable
         Assert.False(shell.CancelRunningCommand());
     }
 
+    // 취소가 끝나지 않을 때 빠져나갈 수 있도록, 이미 취소를 요청한 뒤의 Ctrl+C는 false(= 프로그램 종료)를 돌려준다.
+    [Fact]
+    public async Task SecondCancel_WhileCommandStillRunning_ReturnsFalse()
+    {
+        var registry = CommandRegistry.CreateDefault();
+        var stubborn = new IgnoresCancellationCommand();
+        registry.Register(stubborn);
+        using var output = new StringWriter();
+        using var input = new StringReader("stubborn");
+        var shell = new InteractiveShell(registry, new CommandContext(_session, output), input);
+
+        var run = shell.RunAsync(Ct);
+        await stubborn.Started.Task.WaitAsync(Ct);
+
+        Assert.True(shell.CancelRunningCommand());
+        Assert.False(shell.CancelRunningCommand());
+
+        stubborn.Release.SetResult();
+        await run;
+    }
+
+    // 로그인·저장이 끝난 뒤 들어온 Ctrl+C 때문에 성공 결과가 "취소"로 보이면 안 된다.
+    [Fact]
+    public async Task CancelAfterGuestSaved_StillReportsSuccessAndGuestId()
+    {
+        var store = new CancelOnSaveStore();
+        var session = new ClientSession(new LoginApiClient(_http), store, Profile, TimeProvider.System);
+        using var output = new StringWriter();
+        using var input = new StringReader("login guest");
+        var shell = new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(session, output), input);
+        store.OnSaved = () => shell.CancelRunningCommand();
+
+        await shell.RunAsync(Ct);
+
+        var text = output.ToString();
+        Assert.Contains("새 계정 생성 + 로그인 성공", text, StringComparison.Ordinal);
+        Assert.Contains("게스트 ID: guest-1", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("명령을 취소했습니다.", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task UnknownCommand_PointsToHelp()
     {
@@ -203,5 +243,46 @@ public sealed class InteractiveShellTests : IDisposable
                 throw new HttpRequestException("An error occurred while sending the request.");
             }
         }
+    }
+
+    private sealed class IgnoresCancellationCommand : ICommand
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string Name => "stubborn";
+
+        public string Usage => "";
+
+        public string Description => "취소를 무시하고 Release까지 기다리는 테스트용 명령";
+
+        public async Task ExecuteAsync(CommandContext context, IReadOnlyList<string> args, CancellationToken cancellationToken)
+        {
+            Started.SetResult();
+            await Release.Task;
+        }
+    }
+
+    // 저장 직후 Ctrl+C가 들어온 상황을 흉내 낸다. 이후의 파일 읽기는 취소된 토큰을 받으면 예외를 던진다.
+    private sealed class CancelOnSaveStore : IGuestCredentialStore
+    {
+        private readonly InMemoryGuestCredentialStore _inner = new();
+
+        public Action? OnSaved { get; set; }
+
+        public Task<GuestCredential?> FindAsync(string profile, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return _inner.FindAsync(profile, cancellationToken);
+        }
+
+        public async Task SaveAsync(string profile, GuestCredential credential, CancellationToken cancellationToken)
+        {
+            await _inner.SaveAsync(profile, credential, cancellationToken);
+            OnSaved?.Invoke();
+        }
+
+        public Task<bool> RemoveAsync(string profile, CancellationToken cancellationToken) => _inner.RemoveAsync(profile, cancellationToken);
     }
 }

@@ -37,9 +37,21 @@ public sealed class FileGuestCredentialStore(string filePath, Uri loginServer) :
     public async Task<GuestCredential?> FindAsync(string profile, CancellationToken cancellationToken)
     {
         var file = await LoadAsync(cancellationToken);
-        return file.Servers.TryGetValue(_serverKey, out var profiles) && profiles.TryGetValue(profile, out var entry)
-            ? new GuestCredential(entry.GuestId, entry.GuestSecret)
-            : null;
+        if (!file.Servers.TryGetValue(_serverKey, out var profiles) || !profiles.TryGetValue(profile, out var entry))
+        {
+            return null;
+        }
+
+        // 항목 검사는 조회한 프로필에만 한다. 다른 프로필의 항목이 잘못됐다고 이 프로필까지 막을 이유는 없고,
+        // 잘못된 항목은 'guest forget'(RemoveAsync)이나 새로 저장(SaveAsync)으로 덮어 고칠 수 있다.
+        if (entry is null || string.IsNullOrEmpty(entry.GuestId) || string.IsNullOrEmpty(entry.GuestSecret))
+        {
+            throw new InvalidDataException(
+                $"자격 증명 파일을 읽을 수 없습니다: {filePath} (servers.{_serverKey}.{profile} 의 guestId 또는 guestSecret 값이 없습니다. "
+                + "'guest forget'으로 지우거나 파일을 고치세요)");
+        }
+
+        return new GuestCredential(entry.GuestId, entry.GuestSecret);
     }
 
     public async Task SaveAsync(string profile, GuestCredential credential, CancellationToken cancellationToken)
@@ -92,17 +104,17 @@ public sealed class FileGuestCredentialStore(string filePath, Uri loginServer) :
             throw new InvalidDataException($"자격 증명 파일을 읽을 수 없습니다: {filePath} ({ex.Message})", ex);
         }
 
-        // JSON 문법은 맞아도 손으로 고치다 값이 null·빈 문자열이 될 수 있다. 그대로 쓰면 NullReferenceException이 나거나
-        // 빈 자격 증명을 서버에 보내게 되므로, 문법 오류와 같은 방식으로 경로를 알려 준다.
-        if (FindInvalidPart(file) is { } invalid)
+        // JSON 문법은 맞아도 손으로 고치다 구조가 null이 될 수 있다. 그대로 쓰면 NullReferenceException이 나므로
+        // 문법 오류와 같은 방식으로 경로를 알려 준다. 항목 하나하나의 값은 조회할 때(FindAsync) 검사한다.
+        if (FindStructureError(file) is { } error)
         {
-            throw new InvalidDataException($"자격 증명 파일을 읽을 수 없습니다: {filePath} ({invalid})");
+            throw new InvalidDataException($"자격 증명 파일을 읽을 수 없습니다: {filePath} ({error})");
         }
 
         return file!;
     }
 
-    private static string? FindInvalidPart(CredentialFile? file)
+    private static string? FindStructureError(CredentialFile? file)
     {
         if (file?.Servers is null)
         {
@@ -114,14 +126,6 @@ public sealed class FileGuestCredentialStore(string filePath, Uri loginServer) :
             if (profiles is null)
             {
                 return $"servers.{server} 값이 없습니다";
-            }
-
-            foreach (var (profile, entry) in profiles)
-            {
-                if (entry is null || string.IsNullOrEmpty(entry.GuestId) || string.IsNullOrEmpty(entry.GuestSecret))
-                {
-                    return $"servers.{server}.{profile} 의 guestId 또는 guestSecret 값이 없습니다";
-                }
             }
         }
 

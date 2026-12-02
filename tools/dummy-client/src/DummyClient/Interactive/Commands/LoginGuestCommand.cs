@@ -54,7 +54,9 @@ public sealed class LoginGuestCommand : ICommand
 
         if (outcome.IsSuccess && outcome.IsNewAccount)
         {
-            var created = await context.Session.FindStoredGuestAsync(cancellationToken);
+            // 로그인과 저장은 이미 끝났다. 여기서 Ctrl+C로 취소되면 성공 뒤에 "명령을 취소했습니다"가 붙어
+            // 생성이 취소된 것처럼 보이고, 사용자가 --new를 다시 실행해 방금 저장한 게스트를 덮어쓸 수 있다. 그래서 취소하지 않는다.
+            var created = await context.Session.FindStoredGuestAsync(CancellationToken.None);
             await context.Output.WriteLineAsync($"  게스트 ID: {created?.GuestId} (비밀값은 로컬에 저장, 표시하지 않음)");
         }
     }
