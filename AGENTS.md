@@ -85,7 +85,7 @@
 my-game-server/
 ├── AGENTS.md / CLAUDE.md / README.md
 ├── CMakeLists.txt                # C++ 루트 빌드 (gateway, chat, libs/cpp 포함)
-├── MyGameServer.slnx             # .NET 솔루션 (XML 형식 .slnx, login, libs/dotnet 포함)
+├── MyGameServer.slnx             # .NET 솔루션 (XML 형식 .slnx, login, libs/dotnet, dummy-client 포함)
 ├── global.json                   # .NET SDK 버전 고정 + 테스트 러너(Microsoft.Testing.Platform) 지정
 ├── Directory.Build.props         # 모든 .NET 프로젝트 공통 빌드 설정
 ├── Directory.Packages.props      # NuGet 패키지 버전 중앙 관리
@@ -111,8 +111,8 @@ my-game-server/
 ├── tools/
 │   └── dummy-client/             # C# 더미 클라이언트 (기능 확인 · 시나리오 · 부하 테스트)
 │       ├── src/DummyClient/
-│       │   ├── Network/          # TCP 연결, 패킷 프레이밍(§3.3) 인코딩/디코딩
-│       │   ├── Session/          # ClientSession: 로그인·접속·송수신 등 실제 기능 (단일 구현)
+│       │   ├── Network/          # 서버 통신: 로그인 서버 HTTP 호출(LoginApiClient), TCP 연결·패킷 프레이밍(§3.3)
+│       │   ├── Session/          # ClientSession: 로그인·접속·송수신 등 실제 기능 (단일 구현), 게스트 자격 증명 보관
 │       │   ├── Interactive/      # 대화형 모드: 입력 명령 → ClientSession 기능 호출
 │       │   └── Scenarios/        # 시나리오/봇 모드: 정해진 흐름을 N개 세션으로 실행
 │       └── tests/DummyClient.Tests/
@@ -224,6 +224,16 @@ my-game-server/
 - 서비스 설정 파일은 `config/<환경>/login-server.json`이며, 경로를 필수 환경 변수 **`LOGIN_SERVER_CONFIG_FILE`** 로 받습니다(없으면 시작 실패). 환경 변수·명령줄 인자가 설정 파일보다 우선합니다. 서비스 디렉터리에 `appsettings*.json`을 두지 않습니다.
 - 테스트는 `LoginServerFactory`(저장소의 `config/local/login-server.json`을 사용)를 `IClassFixture`로 씁니다. `WithWebHostBuilder`로 만든 팩토리와 `HttpClient`는 `await using`/`using`으로 정리합니다.
 
+#### 4.2.2 더미 클라이언트 (`tools/dummy-client`)
+- 기능은 `Session/ClientSession` 한 곳에만 구현하고, 대화형 명령(`Interactive/Commands`)과 시나리오(`Scenarios`)는 이를 호출만 합니다.
+- 로그인 수단을 추가할 때(서버에 `/v1/auth/<수단>`이 생기면):
+  1. `Network/LoginApiPaths`에 경로, `LoginApiClient`에 `PostAsync`를 쓰는 메서드를 추가합니다.
+  2. `ClientSession`에 `LoginWith<수단>Async`를 추가하고, 성공 응답의 공통 필드는 `CompleteLogin`으로 넘깁니다. `Session/LoginMethod`에 값을 추가합니다.
+  3. `ICommand` 구현(예: `login google`, 연동은 `link google`)을 만들어 `CommandRegistry.CreateDefault`에 등록하고, 결과 출력은 `LoginOutput`을 재사용합니다.
+  4. 필요하면 `IScenario` 구현을 `ScenarioCatalog`에 등록합니다.
+- 테스트는 `tests/DummyClient.Tests/Support/FakeLoginServer`(HttpMessageHandler)에 새 엔드포인트 규칙을 추가해 네트워크 없이 검증합니다. 서비스 프로젝트를 참조하지 않습니다(§2).
+- 세션 토큰·게스트 비밀값은 화면에 출력하지 않습니다(§4.3). 게스트 자격 증명은 저장소 밖(`~/.mygame/dummy-client/guest-credentials.json`, 0600)에 로그인 서버 주소·프로필별로 저장합니다.
+
 ### 4.3 공통
 - 로그는 구조화 로그로 남기며 **토큰, 비밀번호, 개인정보를 로그에 남기지 않습니다.**
 - 매직 넘버 대신 설정값 또는 명명된 상수를 사용합니다.
@@ -296,6 +306,18 @@ dotnet run --project services/login-server/src/LoginServer   # launchSettings의
   - dev/prod에서는 `Gateway__PublicEndpoint`(클라이언트에 알려줄 게이트웨이 주소)도 필요합니다.
   - dev/prod는 `ForwardedHeaders:Enabled`가 켜져 있으므로, 앞단 프록시·로드밸런서의 네트워크(CIDR)를 `ForwardedHeaders__KnownNetworks__0`(필요하면 `__1`, `__2` …)으로 넣어야 합니다(없으면 시작 실패). 프록시가 여러 단이면 중간 프록시 네트워크도 모두 넣고 `ForwardedHeaders__ForwardLimit`을 신뢰 프록시 단 수로 맞춥니다(기본 1).
 - 마이그레이션 도구가 정해지기 전까지 로컬 DB 스키마는 `deploy/db/migrations/V*.sql`을 순서대로 `psql`로 직접 적용합니다.
+
+### 6.4.1 더미 클라이언트
+```bash
+dotnet run --project tools/dummy-client/src/DummyClient                     # 대화형 모드 (기본 http://localhost:5080)
+dotnet run --project tools/dummy-client/src/DummyClient -- --profile alice  # 프로필별로 게스트를 따로 저장
+dotnet run --project tools/dummy-client/src/DummyClient -- --scenario guest-login --count 5 --concurrency 3
+dotnet run --project tools/dummy-client/src/DummyClient -- --help
+```
+- 대화형 명령은 `help`로 확인합니다(`login guest [--new] [--no-terms] [--marketing]`, `status`, `guest show`, `guest forget`, `logout`).
+- 자격 증명 파일은 잠그지 않습니다. 대화형 모드를 여러 개 동시에 띄워 동시에 새 게스트를 만들면 한쪽 저장이 사라질 수 있으니, 그럴 때는 `--credentials-file`을 따로 줍니다.
+- 시나리오 봇은 게스트를 메모리에만 보관하고 자격 증명 파일에 쓰지 않습니다. 종료 코드: 0 성공, 1 실패 단계 있음, 2 잘못된 인자.
+- 로그인 서버의 IP별 레이트 리밋(`RateLimiting:Login`, local 기본 분당 30회)을 넘기면 429가 납니다. `guest-login`은 봇당 2회 요청합니다.
 
 ### 6.5 전체 컨테이너 실행
 ```bash

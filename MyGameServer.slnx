@@ -1,4 +1,8 @@
 <Solution>
+  <Folder Name="/dummy-client/">
+    <Project Path="tools/dummy-client/src/DummyClient/DummyClient.csproj" />
+    <Project Path="tools/dummy-client/tests/DummyClient.Tests/DummyClient.Tests.csproj" />
+  </Folder>
   <Folder Name="/libs/">
     <Project Path="libs/dotnet/MyGame.Protocol/MyGame.Protocol.csproj" />
   </Folder>

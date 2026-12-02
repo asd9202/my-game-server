@@ -1,0 +1,90 @@
+using MyGame.DummyClient.Interactive;
+using MyGame.DummyClient.Network;
+using MyGame.DummyClient.Session;
+using MyGame.DummyClient.Tests.Support;
+
+namespace MyGame.DummyClient.Tests.Session;
+
+/// <summary>자격 증명 파일을 읽거나 쓰지 못할 때도 대화형 모드가 죽지 않고, 무엇이 잘못됐는지 알려 주는지 검증한다.</summary>
+public sealed class CredentialFailureTests : IDisposable
+{
+    private readonly string _directory = Path.Combine(Path.GetTempPath(), $"dummy-client-tests-{Guid.NewGuid():N}");
+    private readonly string _filePath;
+    private readonly FakeLoginServer _server = new();
+    private readonly HttpClient _http;
+
+    public CredentialFailureTests()
+    {
+        Directory.CreateDirectory(_directory);
+        _filePath = Path.Combine(_directory, "guest-credentials.json");
+        _http = _server.CreateClient();
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public void Dispose()
+    {
+        _http.Dispose();
+        _server.Dispose();
+        Directory.Delete(_directory, recursive: true);
+    }
+
+    private async Task<string> RunShellAsync(IGuestCredentialStore store, params string[] lines)
+    {
+        var session = new ClientSession(new LoginApiClient(_http), store, "default", TimeProvider.System);
+        using var output = new StringWriter();
+        using var input = new StringReader(string.Join('\n', lines));
+        await new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(session, output), input).RunAsync(Ct);
+        return output.ToString();
+    }
+
+    [Fact]
+    public async Task CorruptFile_IsReportedWithPath_NotOverwritten_AndShellContinues()
+    {
+        await File.WriteAllTextAsync(_filePath, "{ not json", Ct);
+        var store = new FileGuestCredentialStore(_filePath, FakeLoginServer.BaseAddress);
+
+        var output = await RunShellAsync(store, "guest show", "login guest", "status");
+
+        Assert.Contains($"자격 증명 파일을 읽을 수 없습니다: {_filePath}", output, StringComparison.Ordinal);
+        Assert.Contains("로그인하지 않음", output, StringComparison.Ordinal);
+        // 읽지 못한 파일 때문에 계정을 만들지 않고, 파일도 덮어쓰지 않는다(사용자가 고치거나 지울 수 있게).
+        Assert.Equal(0, _server.GuestCount);
+        Assert.Equal("{ not json", await File.ReadAllTextAsync(_filePath, Ct));
+    }
+
+    [Fact]
+    public async Task SaveFailureAfterCreate_KeepsSession_AndWarnsThatSecretIsLost()
+    {
+        var output = await RunShellAsync(new FailingSaveStore(), "login guest", "status");
+
+        Assert.Contains("게스트 계정(guest-1)은 만들어졌지만 자격 증명을 저장하지 못했습니다", output, StringComparison.Ordinal);
+        // 세션은 이미 받았으므로 이번 실행 동안은 로그인 상태로 쓸 수 있다.
+        Assert.Contains("로그인됨 (Guest)", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SaveFailure_DoesNotLeakSecretInMessage()
+    {
+        var store = new FailingSaveStore();
+        var session = new ClientSession(new LoginApiClient(_http), store, "default", TimeProvider.System);
+
+        var ex = await Assert.ThrowsAsync<GuestCredentialSaveException>(
+            () => session.LoginAsGuestAsync(new GuestLoginOptions(), Ct));
+
+        Assert.Equal("guest-1", ex.GuestId);
+        Assert.DoesNotContain("secret-", ex.ToString(), StringComparison.Ordinal);
+        Assert.NotNull(session.Auth);
+    }
+
+    private sealed class FailingSaveStore : IGuestCredentialStore
+    {
+        public Task<GuestCredential?> FindAsync(string profile, CancellationToken cancellationToken) =>
+            Task.FromResult<GuestCredential?>(null);
+
+        public Task SaveAsync(string profile, GuestCredential credential, CancellationToken cancellationToken) =>
+            throw new IOException("disk full");
+
+        public Task<bool> RemoveAsync(string profile, CancellationToken cancellationToken) => Task.FromResult(false);
+    }
+}
