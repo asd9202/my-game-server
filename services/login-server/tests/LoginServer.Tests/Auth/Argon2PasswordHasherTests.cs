@@ -1,3 +1,4 @@
+using Isopoh.Cryptography.Argon2;
 using MyGame.LoginServer.Options;
 using MyGame.LoginServer.Security;
 using MsOptions = Microsoft.Extensions.Options.Options;
@@ -7,7 +8,7 @@ namespace MyGame.LoginServer.Tests.Auth;
 /// <summary>실제 Argon2id 해시를 검증한다. 해시 한 번에 수십 ms가 걸리므로 케이스를 최소로 둔다.</summary>
 public sealed class Argon2PasswordHasherTests : IDisposable
 {
-    private readonly Argon2PasswordHasher _hasher = new(MsOptions.Create(new PasswordHashingOptions { MaxConcurrency = 2 }));
+    private readonly Argon2PasswordHasher _hasher = new(MsOptions.Create(new PasswordHashingOptions { MaxConcurrency = 2, MaxQueueWaitMilliseconds = 60_000 }));
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -43,6 +44,24 @@ public sealed class Argon2PasswordHasherTests : IDisposable
     public async Task Verify_MalformedHash_ReturnsFalse()
     {
         Assert.False(await _hasher.VerifyAsync("anything", "not-an-argon2-hash", Ct));
+    }
+
+    [Fact]
+    public async Task DecoyHash_HasSameParametersAsRealHash_AndMatchesNoPassword()
+    {
+        var real = await _hasher.HashAsync("password", Ct);
+
+        // 파라미터가 같아야 검증 비용(응답 시간)이 실제 해시와 같다.
+        Assert.Equal(ParameterPrefix(real), ParameterPrefix(_hasher.DecoyHash));
+        Assert.Equal(real.Length, _hasher.DecoyHash.Length);
+        var config = new Argon2Config();
+        Assert.True(config.DecodeString(_hasher.DecoyHash, out var decodedHash));
+        decodedHash?.Dispose();
+        Assert.False(await _hasher.VerifyAsync("password", _hasher.DecoyHash, Ct));
+        Assert.False(await _hasher.VerifyAsync("", _hasher.DecoyHash, Ct));
+
+        // $argon2id$v=19$m=...,t=...,p=...$ 까지
+        static string ParameterPrefix(string encoded) => string.Join('$', encoded.Split('$')[..4]);
     }
 
     [Fact]

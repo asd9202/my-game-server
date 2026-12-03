@@ -8,7 +8,15 @@ namespace MyGame.LoginServer.Security;
 public interface IPasswordHasher
 {
     /// <summary>salt와 파라미터가 들어 있는 인코딩 문자열을 돌려준다. 그대로 credential_hash에 저장한다.</summary>
+    /// <exception cref="PasswordHasherBusyException">차례를 기다리는 시간이 상한을 넘었다.</exception>
     Task<string> HashAsync(string password, CancellationToken cancellationToken);
 
+    /// <exception cref="PasswordHasherBusyException">차례를 기다리는 시간이 상한을 넘었다.</exception>
     Task<bool> VerifyAsync(string password, string encodedHash, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 어떤 비밀번호와도 맞지 않지만 실제 해시와 같은 비용으로 검증되는 해시. 검증할 해시가 없는 경로(탈퇴 계정)에서
+    /// 응답 시간을 실제 검증과 맞추는 데 쓴다.
+    /// </summary>
+    string DecoyHash { get; }
 }

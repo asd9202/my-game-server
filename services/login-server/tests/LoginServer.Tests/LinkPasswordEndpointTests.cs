@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using MyGame.LoginServer.Accounts;
+using MyGame.LoginServer.Security;
 using MyGame.LoginServer.Sessions;
 using MyGame.LoginServer.Tests.Support;
 using MyGame.Protocol.Common.V1;
@@ -64,12 +66,35 @@ public sealed class LinkPasswordEndpointTests(LoginServerFactory factory) : ICla
         Assert.Equal(ErrorCode.InvalidUsername, (await ReadAsync<ErrorResponse>(response, Ct)).Code);
     }
 
-    private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> CreateWithFakeSessions()
+    [Fact]
+    public async Task HasherBusy_Returns429RateLimited()
+    {
+        var accounts = new FakeAccountRepository();
+        await using var app = CreateWithFakeSessions(services =>
+        {
+            services.AddSingleton<IAccountRepository>(accounts);
+            services.AddSingleton<IPasswordHasher>(new FakePasswordHasher { Busy = true });
+        });
+        using var client = app.CreateClient();
+
+        using var response = await SendAsync(client, KnownToken, ValidRequest());
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Equal(ErrorCode.RateLimited, (await ReadAsync<ErrorResponse>(response, Ct)).Code);
+        Assert.Equal(0, accounts.LinkCalls);
+    }
+
+    private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> CreateWithFakeSessions(
+        Action<IServiceCollection>? configureServices = null)
     {
         var sessions = new FakeSessionStore();
         sessions.Created.Add((KnownToken, 1, TimeSpan.FromMinutes(1)));
         return factory.WithWebHostBuilder(builder =>
-            builder.ConfigureTestServices(services => services.AddSingleton<ISessionStore>(sessions)));
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<ISessionStore>(sessions);
+                configureServices?.Invoke(services);
+            }));
     }
 
     private static LinkPasswordRequest ValidRequest() => new() { Username = "alice", Password = "long-enough-pass" };

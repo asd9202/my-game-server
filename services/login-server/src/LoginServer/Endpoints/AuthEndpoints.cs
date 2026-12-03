@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http.HttpResults;
 using MyGame.LoginServer.Auth;
 using MyGame.LoginServer.Http;
 using MyGame.LoginServer.Protobuf;
+using MyGame.LoginServer.Security;
 using MyGame.Protocol.Common.V1;
 using MyGame.Protocol.Login.V1;
 
@@ -55,14 +56,30 @@ public static class AuthEndpoints
         ProtobufBody<PasswordLoginRequest> body,
         PasswordLoginService service,
         CancellationToken cancellationToken) =>
-        ToHttpResult(await service.LoginAsync(body.Message, cancellationToken));
+        await WithHashingAsync(() => service.LoginAsync(body.Message, cancellationToken));
 
     private static async Task<Results<ProtobufResult<LinkPasswordResponse>, ProtobufResult<ErrorResponse>>> LinkPasswordAsync(
         ProtobufBody<LinkPasswordRequest> body,
         ClaimsPrincipal user,
         LinkPasswordService service,
         CancellationToken cancellationToken) =>
-        ToHttpResult(await service.LinkAsync(SessionAuthentication.GetAccountId(user), body.Message, cancellationToken));
+        await WithHashingAsync(() => service.LinkAsync(SessionAuthentication.GetAccountId(user), body.Message, cancellationToken));
+
+    // 비밀번호 해시를 쓰는 엔드포인트. 해시 대기열이 꽉 차 차례를 얻지 못하면 500이 아니라 429로 "잠시 후 다시 시도"를 알린다.
+    // 해시는 DB에 쓰기 전에 계산하므로 이 경우 서버 상태는 바뀌지 않았다(ADR 0005).
+    private static async Task<Results<ProtobufResult<TResponse>, ProtobufResult<ErrorResponse>>> WithHashingAsync<TResponse>(
+        Func<Task<AuthResult<TResponse>>> handle)
+        where TResponse : class, Google.Protobuf.IMessage<TResponse>
+    {
+        try
+        {
+            return ToHttpResult(await handle());
+        }
+        catch (PasswordHasherBusyException)
+        {
+            return ErrorResults.From(ErrorCode.RateLimited);
+        }
+    }
 
     private static Results<ProtobufResult<TResponse>, ProtobufResult<ErrorResponse>> ToHttpResult<TResponse>(
         AuthResult<TResponse> result)

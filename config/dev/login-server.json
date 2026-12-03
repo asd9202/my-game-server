@@ -29,6 +29,7 @@
     "LockoutSeconds": 900
   },
   "PasswordHashing": {
-    "MaxConcurrency": 4
+    "MaxConcurrency": 4,
+    "MaxQueueWaitMilliseconds": 2000
   }
 }

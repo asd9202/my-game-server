@@ -22,15 +22,9 @@ public sealed partial class PasswordLoginService(
     // 동시 가입 경쟁에서 먼저 만든 계정이 보상 삭제로 사라졌을 때 생성을 다시 시도하는 횟수(처음 시도 포함).
     // 그 상황은 세션 저장소 장애 때만 생기므로 한 번만 더 해 보고, 그래도 안 되면 장애로 보고 실패시킨다.
     private const int MaxCreateAttempts = 2;
-    // 허수 해시의 원문 길이. 원문은 버리므로 값 자체는 의미가 없다.
-    private const int DecoyPasswordBytes = 16;
 
     private readonly int _maxFailedAttempts = options.Value.MaxFailedAttempts;
     private readonly TimeSpan _lockout = TimeSpan.FromSeconds(options.Value.LockoutSeconds);
-
-    // 존재하지 않는 비밀번호로 만든 해시. 탈퇴 계정도 검증 한 번만큼 시간을 쓰게 해, 응답 시간으로 탈퇴 여부가 드러나지 않게 한다.
-    // 처음 쓸 때 한 번만 만든다. 동시에 처음 쓰면 두 번 만들어질 수 있지만 어느 쪽을 써도 결과는 같다.
-    private Task<string>? _decoyHash;
 
     public async Task<AuthResult<PasswordLoginResponse>> LoginAsync(
         PasswordLoginRequest request, CancellationToken cancellationToken)
@@ -120,7 +114,7 @@ public sealed partial class PasswordLoginService(
         // 결과는 보지 않고, 실패 기록도 하지 않는다(탈퇴 계정은 잠글 대상이 아니다).
         if (identity.DeletedAt is not null)
         {
-            _ = await hasher.VerifyAsync(password, await GetDecoyHashAsync(), cancellationToken);
+            _ = await hasher.VerifyAsync(password, hasher.DecoyHash, cancellationToken);
             LogPasswordLoginRejected(logger, identity.AccountId, ErrorCode.InvalidCredentials);
             return Failure(ErrorCode.InvalidCredentials);
         }
@@ -163,10 +157,6 @@ public sealed partial class PasswordLoginService(
         LogPasswordLoggedIn(logger, identity.AccountId);
         return AuthResult<PasswordLoginResponse>.Success(ToResponse(session));
     }
-
-    // 처음 요청이 취소돼도 캐시된 작업이 취소 상태로 남지 않도록 요청 토큰은 넘기지 않는다.
-    private Task<string> GetDecoyHashAsync() =>
-        _decoyHash ??= hasher.HashAsync(RandomTokens.Create(DecoyPasswordBytes), CancellationToken.None);
 
     private static AuthResult<PasswordLoginResponse> Failure(ErrorCode error) => AuthResult<PasswordLoginResponse>.Failure(error);
 

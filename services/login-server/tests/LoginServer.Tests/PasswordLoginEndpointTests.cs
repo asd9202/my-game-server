@@ -1,5 +1,10 @@
 using System.Net;
 using System.Net.Http.Headers;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using MyGame.LoginServer.Accounts;
+using MyGame.LoginServer.Security;
+using MyGame.LoginServer.Tests.Support;
 using MyGame.Protocol.Common.V1;
 using MyGame.Protocol.Login.V1;
 using static MyGame.LoginServer.Tests.Support.ProtobufHttp;
@@ -38,6 +43,27 @@ public sealed class PasswordLoginEndpointTests(LoginServerFactory factory) : ICl
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(ErrorCode.InvalidPassword, (await ReadAsync<ErrorResponse>(response, Ct)).Code);
+    }
+
+    [Fact]
+    public async Task HasherBusy_Returns429RateLimited()
+    {
+        // 해시 대기열이 꽉 차 차례를 얻지 못하면 500이 아니라 "잠시 후 다시 시도"(429)여야 한다.
+        var accounts = new FakeAccountRepository();
+        await using var app = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<IAccountRepository>(accounts);
+            services.AddSingleton<IPasswordHasher>(new FakePasswordHasher { Busy = true });
+        }));
+        using var client = app.CreateClient();
+
+        using var response = await client.PostAsync(
+            PasswordPath, ToContent(new PasswordLoginRequest { Username = "alice", Password = "long-enough-pass", AgreeTerms = true }), Ct);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Equal(ErrorCode.RateLimited, (await ReadAsync<ErrorResponse>(response, Ct)).Code);
+        // 해시는 DB에 쓰기 전에 계산하므로 아무것도 만들어지지 않는다.
+        Assert.Empty(accounts.Created);
     }
 
     [Fact]
