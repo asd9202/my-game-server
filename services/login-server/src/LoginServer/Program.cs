@@ -5,6 +5,7 @@ using MyGame.LoginServer.Auth;
 using MyGame.LoginServer.Endpoints;
 using MyGame.LoginServer.Http;
 using MyGame.LoginServer.Options;
+using MyGame.LoginServer.Security;
 using MyGame.LoginServer.Sessions;
 using Npgsql;
 using IPNetwork = System.Net.IPNetwork;
@@ -47,6 +48,10 @@ builder.Services.AddOptions<LoginRateLimitOptions>()
     .BindConfiguration(LoginRateLimitOptions.SectionName)
     .Validate(o => o.PermitLimit > 0 && o.WindowSeconds > 0, $"{LoginRateLimitOptions.SectionName} 의 PermitLimit, WindowSeconds 는 0 보다 커야 합니다.")
     .ValidateOnStart();
+builder.Services.AddOptions<PasswordLoginOptions>()
+    .BindConfiguration(PasswordLoginOptions.SectionName)
+    .Validate(o => o.MaxFailedAttempts > 0 && o.LockoutSeconds > 0, $"{PasswordLoginOptions.SectionName} 의 MaxFailedAttempts, LockoutSeconds 는 0 보다 커야 합니다.")
+    .ValidateOnStart();
 
 // NpgsqlDataSource는 커넥션 풀을 가진 앱 전체 공용 객체다. 만들 때는 접속하지 않고 첫 쿼리 때 연결한다.
 builder.Services.AddSingleton(sp =>
@@ -54,8 +59,13 @@ builder.Services.AddSingleton(sp =>
 builder.Services.AddSingleton<ValkeyConnection>();
 builder.Services.AddSingleton<IAccountRepository, PostgresAccountRepository>();
 builder.Services.AddSingleton<ISessionStore, ValkeySessionStore>();
+builder.Services.AddSingleton<IPasswordHasher, Argon2PasswordHasher>();
+builder.Services.AddSingleton<LoginFinalizer>();
 builder.Services.AddSingleton<GuestLoginService>();
+builder.Services.AddSingleton<PasswordLoginService>();
+builder.Services.AddSingleton<LinkPasswordService>();
 builder.Services.AddLoginRateLimiter();
+builder.Services.AddSessionAuthentication();
 
 builder.Services.AddOptions<ProxyForwardingOptions>()
     .BindConfiguration(ProxyForwardingOptions.SectionName)
@@ -93,6 +103,9 @@ if (app.Services.GetRequiredService<IOptions<ProxyForwardingOptions>>().Value.En
 
 app.UseMiddleware<RequestBodyLimitMiddleware>();
 app.UseRateLimiter();
+// 레이트 리밋 뒤에 둬서, 리밋을 넘긴 요청은 세션 조회(Valkey)까지 가지 않게 한다.
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapHealthChecks("/healthz");
 app.MapAuthEndpoints();

@@ -4,6 +4,7 @@ namespace MyGame.DummyClient.Session;
 public enum LoginMethod
 {
     Guest,
+    Password,
 }
 
 /// <summary>

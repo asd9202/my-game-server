@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <PackageReference Include="Dapper" />
+    <PackageReference Include="Isopoh.Cryptography.Argon2" />
     <PackageReference Include="Npgsql" />
     <PackageReference Include="StackExchange.Redis" />
   </ItemGroup>

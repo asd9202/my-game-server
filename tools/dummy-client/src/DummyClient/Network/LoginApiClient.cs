@@ -29,17 +29,34 @@ public sealed class LoginApiClient(HttpClient httpClient)
     public Task<LoginApiResult<GuestLoginResponse>> GuestLoginAsync(GuestLoginRequest request, CancellationToken cancellationToken) =>
         PostAsync(LoginApiPaths.GuestLogin, request, GuestLoginResponse.Parser, cancellationToken);
 
+    public Task<LoginApiResult<PasswordLoginResponse>> PasswordLoginAsync(
+        PasswordLoginRequest request, CancellationToken cancellationToken) =>
+        PostAsync(LoginApiPaths.PasswordLogin, request, PasswordLoginResponse.Parser, cancellationToken);
+
+    /// <summary>로그인한 계정에 아이디/비밀번호를 연동한다. 인증이 필요한 요청이라 세션 토큰을 Bearer 헤더로 보낸다.</summary>
+    public Task<LoginApiResult<LinkPasswordResponse>> LinkPasswordAsync(
+        string sessionToken, LinkPasswordRequest request, CancellationToken cancellationToken) =>
+        PostAsync(LoginApiPaths.LinkPassword, request, LinkPasswordResponse.Parser, cancellationToken, sessionToken);
+
+    /// <param name="bearerToken">인증이 필요한 엔드포인트면 세션 토큰. 없으면 Authorization 헤더를 보내지 않는다.</param>
     public async Task<LoginApiResult<TResponse>> PostAsync<TResponse>(
         string path,
         IMessage request,
         MessageParser<TResponse> responseParser,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? bearerToken = null)
         where TResponse : class, IMessage<TResponse>
     {
         using var content = new ByteArrayContent(request.ToByteArray());
         content.Headers.ContentType = new MediaTypeHeaderValue(ProtobufMediaType.Value);
+        using var message = new HttpRequestMessage(HttpMethod.Post, path) { Content = content };
+        if (bearerToken is not null)
+        {
+            // HttpClient.DefaultRequestHeaders에 두지 않고 요청마다 붙인다. 시나리오 모드는 HttpClient 하나를 여러 세션이 공유한다.
+            message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+        }
 
-        using var response = await httpClient.PostAsync(path, content, cancellationToken);
+        using var response = await httpClient.SendAsync(message, cancellationToken);
         var body = await response.Content.ReadAsByteArrayAsync(cancellationToken);
 
         if (response.IsSuccessStatusCode)

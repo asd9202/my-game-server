@@ -8,7 +8,8 @@ using MyGame.Protocol.Login.V1;
 namespace MyGame.DummyClient.Tests.Support;
 
 /// <summary>
-/// 네트워크 없이 <see cref="HttpClient"/>에 끼우는 가짜 로그인 서버. 게스트 로그인 규칙(ADR 0003)을 메모리로 흉내 낸다.
+/// 네트워크 없이 <see cref="HttpClient"/>에 끼우는 가짜 로그인 서버. 게스트 로그인(ADR 0003)과
+/// 아이디/비밀번호 로그인·연동(ADR 0005) 규칙을 메모리로 흉내 낸다.
 /// 실제 서버를 참조하지 않는 이유: 서비스 소스를 직접 참조하지 않고(AGENTS.md §2), 단위 테스트는 외부 의존 없이 돌아야 한다(§6.6).
 /// </summary>
 public sealed class FakeLoginServer : HttpMessageHandler
@@ -19,9 +20,18 @@ public sealed class FakeLoginServer : HttpMessageHandler
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, string> _guests = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _guestAccounts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Password, long AccountId)> _passwords = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> _tokenAccounts = new(StringComparer.Ordinal);
     private readonly List<RecordedRequest> _requests = [];
+    private long _nextAccountId = 1;
 
-    public sealed record RecordedRequest(string Path, string? ContentType, GuestLoginRequest? GuestLogin);
+    public sealed record RecordedRequest(
+        string Path,
+        string? ContentType,
+        GuestLoginRequest? GuestLogin,
+        PasswordLoginRequest? PasswordLogin = null,
+        string? Authorization = null);
 
     /// <summary>설정하면 다음 요청 한 번에 이 응답을 그대로 돌려준다.</summary>
     public Func<HttpResponseMessage>? NextResponse { get; set; }
@@ -65,10 +75,11 @@ public sealed class FakeLoginServer : HttpMessageHandler
 
         lock (_lock)
         {
-            var guestLogin = path == LoginApiPaths.GuestLogin && contentType == ProtobufMediaType.Value
-                ? GuestLoginRequest.Parser.ParseFrom(body)
-                : null;
-            _requests.Add(new RecordedRequest(path, contentType, guestLogin));
+            var isProtobuf = contentType == ProtobufMediaType.Value;
+            var guestLogin = path == LoginApiPaths.GuestLogin && isProtobuf ? GuestLoginRequest.Parser.ParseFrom(body) : null;
+            var passwordLogin = path == LoginApiPaths.PasswordLogin && isProtobuf ? PasswordLoginRequest.Parser.ParseFrom(body) : null;
+            var authorization = request.Headers.Authorization?.ToString();
+            _requests.Add(new RecordedRequest(path, contentType, guestLogin, passwordLogin, authorization));
 
             if (NextResponse is { } next)
             {
@@ -76,17 +87,22 @@ public sealed class FakeLoginServer : HttpMessageHandler
                 return next();
             }
 
-            if (path != LoginApiPaths.GuestLogin)
+            if (path is not (LoginApiPaths.GuestLogin or LoginApiPaths.PasswordLogin or LoginApiPaths.LinkPassword))
             {
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
             }
 
-            if (guestLogin is null)
+            if (!isProtobuf)
             {
                 return new HttpResponseMessage(HttpStatusCode.UnsupportedMediaType);
             }
 
-            return HandleGuestLogin(guestLogin);
+            return path switch
+            {
+                LoginApiPaths.GuestLogin => HandleGuestLogin(guestLogin!),
+                LoginApiPaths.PasswordLogin => HandlePasswordLogin(passwordLogin!),
+                _ => HandleLinkPassword(request.Headers.Authorization, LinkPasswordRequest.Parser.ParseFrom(body)),
+            };
         }
     }
 
@@ -105,9 +121,10 @@ public sealed class FakeLoginServer : HttpMessageHandler
             var guestId = $"guest-{_guests.Count + 1}";
             var guestSecret = $"secret-{Guid.NewGuid():N}";
             _guests[guestId] = guestSecret;
+            _guestAccounts[guestId] = _nextAccountId++;
             return Ok(new GuestLoginResponse
             {
-                SessionToken = IssueToken(),
+                SessionToken = IssueToken(_guestAccounts[guestId]),
                 SessionExpiresAtUnixMs = SessionExpiresAt.ToUnixTimeMilliseconds(),
                 GatewayEndpoint = GatewayEndpoint,
                 GuestId = guestId,
@@ -128,17 +145,87 @@ public sealed class FakeLoginServer : HttpMessageHandler
 
         return Ok(new GuestLoginResponse
         {
-            SessionToken = IssueToken(),
+            SessionToken = IssueToken(_guestAccounts[request.GuestId]),
             SessionExpiresAtUnixMs = SessionExpiresAt.ToUnixTimeMilliseconds(),
             GatewayEndpoint = GatewayEndpoint,
             GuestId = request.GuestId,
         });
     }
 
-    private string IssueToken()
+    /// <summary>발급한 세션 토큰이 가리키는 계정. 연동 뒤 같은 계정에 로그인했는지 확인할 때 쓴다.</summary>
+    public long? AccountIdOf(string token)
+    {
+        lock (_lock)
+        {
+            return _tokenAccounts.TryGetValue(token, out var accountId) ? accountId : null;
+        }
+    }
+
+    // 실제 서버의 정책(ADR 0005) 중 클라이언트 동작 확인에 필요한 만큼만 흉내 낸다: 없으면 생성, 있으면 비밀번호 비교.
+    private HttpResponseMessage HandlePasswordLogin(PasswordLoginRequest request)
+    {
+        var username = request.Username.ToLowerInvariant();
+        if (username.Length == 0)
+        {
+            return Error(HttpStatusCode.BadRequest, ErrorCode.InvalidUsername);
+        }
+
+        var isNew = false;
+        if (!_passwords.TryGetValue(username, out var entry))
+        {
+            if (!request.AgreeTerms)
+            {
+                return Error(HttpStatusCode.BadRequest, ErrorCode.TermsNotAgreed);
+            }
+
+            entry = (request.Password, _nextAccountId++);
+            _passwords[username] = entry;
+            isNew = true;
+        }
+        else if (entry.Password != request.Password)
+        {
+            return Error(HttpStatusCode.Unauthorized, ErrorCode.InvalidCredentials);
+        }
+
+        return Ok(new PasswordLoginResponse
+        {
+            SessionToken = IssueToken(entry.AccountId),
+            SessionExpiresAtUnixMs = SessionExpiresAt.ToUnixTimeMilliseconds(),
+            GatewayEndpoint = GatewayEndpoint,
+            IsNewAccount = isNew,
+        });
+    }
+
+    private HttpResponseMessage HandleLinkPassword(AuthenticationHeaderValue? authorization, LinkPasswordRequest request)
+    {
+        if (authorization?.Scheme != "Bearer" || authorization.Parameter is null
+            || !_tokenAccounts.TryGetValue(authorization.Parameter, out var accountId))
+        {
+            return Error(HttpStatusCode.Unauthorized, ErrorCode.Unauthenticated);
+        }
+
+        var username = request.Username.ToLowerInvariant();
+        if (_passwords.TryGetValue(username, out var existing))
+        {
+            return existing.AccountId == accountId
+                ? Error(HttpStatusCode.Conflict, ErrorCode.ProviderAlreadyLinked)
+                : Error(HttpStatusCode.Conflict, ErrorCode.IdentityAlreadyLinked);
+        }
+
+        if (_passwords.Values.Any(p => p.AccountId == accountId))
+        {
+            return Error(HttpStatusCode.Conflict, ErrorCode.ProviderAlreadyLinked);
+        }
+
+        _passwords[username] = (request.Password, accountId);
+        return Ok(new LinkPasswordResponse());
+    }
+
+    private string IssueToken(long accountId)
     {
         var token = $"token-{Guid.NewGuid():N}";
         IssuedTokens.Add(token);
+        _tokenAccounts[token] = accountId;
         return token;
     }
 

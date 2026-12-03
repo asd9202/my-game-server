@@ -78,7 +78,7 @@ var session = new ClientSession(loginApi, credentials, options.Profile, TimeProv
 Console.WriteLine($"로그인 서버: {options.LoginUrl}");
 Console.WriteLine($"게스트 자격 증명 파일: {credentialsFile}");
 
-var shell = new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(session, Console.Out), Console.In);
+var shell = new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(session, Console.Out, new ConsoleSecretPrompt(Console.Out)), Console.In);
 
 // 명령 실행 중 Ctrl+C는 그 명령만 취소하고 셸로 돌아온다(저장 도중 종료돼 비밀값을 잃지 않게).
 // 입력을 기다리는 중이거나, 이미 취소를 요청했는데 또 누르면 평소처럼 프로그램을 끝낸다(비밀값 저장 중이면 끝날 때까지 미룸).

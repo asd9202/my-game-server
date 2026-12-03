@@ -27,6 +27,7 @@ public sealed class ClientSession(LoginApiClient loginApi, IGuestCredentialStore
     public AuthSession? Auth { get; private set; }
 
     /// <summary>세션이 있고 아직 만료되지 않았는지. 서버 쪽 세션이 지워졌는지는 알 수 없다.</summary>
+    [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(Auth))]
     public bool IsLoggedIn => Auth is not null && Auth.ExpiresAt > timeProvider.GetUtcNow();
 
     public Task<GuestCredential?> FindStoredGuestAsync(CancellationToken cancellationToken) =>
@@ -83,6 +84,50 @@ public sealed class ClientSession(LoginApiClient loginApi, IGuestCredentialStore
         }
 
         return outcome;
+    }
+
+    /// <summary>
+    /// 아이디/비밀번호 로그인. 서버는 아이디에 연결된 계정이 없으면 새 계정을 만들어 로그인시키고, 있으면 비밀번호를 검증한다(ADR 0005).
+    /// 비밀번호는 서버에만 보내고 로컬에 저장하지 않는다.
+    /// </summary>
+    public async Task<LoginOutcome> LoginWithPasswordAsync(
+        string username, string password, PasswordLoginOptions options, CancellationToken cancellationToken)
+    {
+        var request = new PasswordLoginRequest
+        {
+            Username = username,
+            Password = password,
+            AgreeTerms = options.AgreeTerms,
+            AgreeMarketing = options.AgreeMarketing,
+        };
+
+        // 게스트 로그인과 같은 이유로 요청 직전에 이전 세션을 버린다.
+        Auth = null;
+        var result = await loginApi.PasswordLoginAsync(request, cancellationToken);
+        if (!result.IsSuccess)
+        {
+            return LoginOutcome.Failed(result.Failure);
+        }
+
+        var response = result.Response;
+        return CompleteLogin(
+            LoginMethod.Password, response.SessionToken, response.SessionExpiresAtUnixMs, response.GatewayEndpoint, response.IsNewAccount);
+    }
+
+    /// <summary>
+    /// 로그인한 계정에 아이디/비밀번호 로그인 수단을 연동한다(ADR 0003). 성공해도 현재 세션은 그대로다.
+    /// 로그인하지 않았거나 세션이 만료됐으면 서버에 보내지 않고 <see cref="InvalidOperationException"/>을 던진다.
+    /// </summary>
+    public async Task<LoginApiFailure?> LinkPasswordAsync(string username, string password, CancellationToken cancellationToken)
+    {
+        if (!IsLoggedIn)
+        {
+            throw new InvalidOperationException("로그인한 상태에서만 연동할 수 있습니다.");
+        }
+
+        var result = await loginApi.LinkPasswordAsync(
+            Auth.SessionToken, new LinkPasswordRequest { Username = username, Password = password }, cancellationToken);
+        return result.Failure;
     }
 
     /// <summary>로컬 세션만 버린다. 서버 세션은 TTL로 만료된다(로그아웃 API는 아직 없다).</summary>

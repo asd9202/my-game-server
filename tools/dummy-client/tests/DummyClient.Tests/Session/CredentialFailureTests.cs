@@ -34,7 +34,7 @@ public sealed class CredentialFailureTests : IDisposable
         var session = new ClientSession(new LoginApiClient(_http), store, "default", TimeProvider.System);
         using var output = new StringWriter();
         using var input = new StringReader(string.Join('\n', lines));
-        await new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(session, output), input).RunAsync(Ct);
+        await new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(session, output, new LineSecretPrompt(input)), input).RunAsync(Ct);
         return output.ToString();
     }
 

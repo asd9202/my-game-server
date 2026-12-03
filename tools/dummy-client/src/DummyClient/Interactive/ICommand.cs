@@ -3,7 +3,8 @@ using MyGame.DummyClient.Session;
 namespace MyGame.DummyClient.Interactive;
 
 /// <summary>명령이 실행될 때 쓸 수 있는 것들.</summary>
-public sealed record CommandContext(ClientSession Session, TextWriter Output);
+/// <param name="SecretPrompt">비밀번호 입력. 출력(<paramref name="Output"/>)에 남기지 않고 받는다.</param>
+public sealed record CommandContext(ClientSession Session, TextWriter Output, ISecretPrompt SecretPrompt);
 
 /// <summary>
 /// 대화형 모드 명령 하나. 명령은 입력을 해석해 <see cref="ClientSession"/> 기능을 호출하고 결과를 출력하는 일만 한다.

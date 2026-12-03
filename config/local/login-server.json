@@ -26,5 +26,9 @@
   },
   "ForwardedHeaders": {
     "Enabled": false
+  },
+  "PasswordLogin": {
+    "MaxFailedAttempts": 5,
+    "LockoutSeconds": 900
   }
 }

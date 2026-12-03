@@ -26,3 +26,35 @@ message GuestLoginResponse {
   string guest_secret = 5;
   bool is_new_account = 6;
 }
+
+// POST /v1/auth/password
+// 아이디에 연결된 계정이 있으면 비밀번호를 검증해 그 계정으로 로그인한다.
+// 없으면 새 계정을 만들고 이 아이디·비밀번호를 로그인 수단으로 연결한 뒤 바로 로그인한다(ADR 0005).
+message PasswordLoginRequest {
+  // 영문 대문자는 소문자로 바꿔 처리한다.
+  string username = 1;
+  string password = 2;
+  // 신규 생성 시에만 사용한다. 새 계정이 필요한데 동의하지 않았으면 ERROR_CODE_TERMS_NOT_AGREED로 거절한다.
+  bool agree_terms = 3;
+  bool agree_marketing = 4;
+}
+
+message PasswordLoginResponse {
+  // 게이트웨이 접속 시 첫 패킷으로 보낼 토큰.
+  string session_token = 1;
+  int64 session_expires_at_unix_ms = 2;
+  // 접속할 게이트웨이 주소(host:port).
+  string gateway_endpoint = 3;
+  bool is_new_account = 4;
+}
+
+// POST /v1/auth/link/password  (Authorization: Bearer <session_token> 필요)
+// 로그인한 계정에 아이디·비밀번호 로그인 수단을 추가한다(ADR 0003, 0005).
+message LinkPasswordRequest {
+  string username = 1;
+  string password = 2;
+}
+
+// 성공 시 내려줄 값이 아직 없지만, 나중에 필드를 추가해도 호환되도록 빈 메시지로 둔다.
+message LinkPasswordResponse {
+}

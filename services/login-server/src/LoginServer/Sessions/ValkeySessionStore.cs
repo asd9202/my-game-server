@@ -18,4 +18,12 @@ public sealed class ValkeySessionStore(ValkeyConnection valkey) : ISessionStore
             throw new InvalidOperationException("세션 토큰이 이미 존재합니다.");
         }
     }
+
+    public async Task<long?> FindAccountIdAsync(string token, CancellationToken cancellationToken)
+    {
+        var connection = await valkey.GetAsync().WaitAsync(cancellationToken);
+        var value = await connection.GetDatabase().StringGetAsync(SessionKeys.For(token)).WaitAsync(cancellationToken);
+        // 만료된 키는 Valkey가 지우므로 값이 없다. 숫자가 아닌 값은 이 서비스가 쓴 키가 아니므로 무효로 본다.
+        return value.HasValue && long.TryParse(value.ToString(), out var accountId) ? accountId : null;
+    }
 }

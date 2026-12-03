@@ -19,6 +19,8 @@ public sealed class CommandRegistry
         registry.Register(new HelpCommand(registry));
         registry.Register(new StatusCommand());
         registry.Register(new LoginGuestCommand());
+        registry.Register(new LoginPasswordCommand());
+        registry.Register(new LinkPasswordCommand());
         registry.Register(new GuestShowCommand());
         registry.Register(new GuestForgetCommand());
         registry.Register(new LogoutCommand());

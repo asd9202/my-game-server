@@ -34,7 +34,7 @@ public sealed class InteractiveShellTests : IDisposable
     {
         using var output = new StringWriter();
         using var input = new StringReader(string.Join('\n', lines));
-        var shell = new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(_session, output), input);
+        var shell = new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(_session, output, new LineSecretPrompt(input)), input);
         await shell.RunAsync(Ct);
         return output.ToString();
     }
@@ -114,7 +114,7 @@ public sealed class InteractiveShellTests : IDisposable
         registry.Register(blocking);
         using var output = new StringWriter();
         using var input = new StringReader("block\nstatus");
-        var shell = new InteractiveShell(registry, new CommandContext(_session, output), input);
+        var shell = new InteractiveShell(registry, new CommandContext(_session, output, new LineSecretPrompt(input)), input);
 
         // 입력을 기다리는 중(실행 중인 명령 없음)에는 취소할 것이 없다 → Ctrl+C가 프로그램을 끝낸다.
         Assert.False(shell.CancelRunningCommand());
@@ -140,7 +140,7 @@ public sealed class InteractiveShellTests : IDisposable
         registry.Register(stubborn);
         using var output = new StringWriter();
         using var input = new StringReader("stubborn");
-        var shell = new InteractiveShell(registry, new CommandContext(_session, output), input);
+        var shell = new InteractiveShell(registry, new CommandContext(_session, output, new LineSecretPrompt(input)), input);
 
         var run = shell.RunAsync(Ct);
         await stubborn.Started.Task.WaitAsync(Ct);
@@ -160,7 +160,7 @@ public sealed class InteractiveShellTests : IDisposable
         var session = new ClientSession(new LoginApiClient(_http), store, Profile, TimeProvider.System);
         using var output = new StringWriter();
         using var input = new StringReader("login guest");
-        var shell = new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(session, output), input);
+        var shell = new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(session, output, new LineSecretPrompt(input)), input);
 
         var run = shell.RunAsync(Ct);
         await store.SaveStarted.Task.WaitAsync(Ct);
@@ -187,7 +187,7 @@ public sealed class InteractiveShellTests : IDisposable
         var session = new ClientSession(new LoginApiClient(_http), store, Profile, TimeProvider.System);
         using var output = new StringWriter();
         using var input = new StringReader("login guest");
-        var shell = new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(session, output), input);
+        var shell = new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(session, output, new LineSecretPrompt(input)), input);
         store.OnSaved = () => shell.CancelRunningCommand();
 
         await shell.RunAsync(Ct);

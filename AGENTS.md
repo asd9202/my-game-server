@@ -67,7 +67,9 @@
 
 로그인 엔드포인트는 **수단별로 분리**합니다(`/v1/auth/guest`, `/v1/auth/password`, `/v1/auth/<소셜 공급자>` …). 하나의 엔드포인트에서 `oneof`로 수단을 나누지 않습니다.
 - 수단별: 요청 메시지, 로그인 수단 조회·검증, 계정 생성 여부, 해시·잠금·레이트 리밋 정책.
-- 공통: 계정 상태 확인(탈퇴·정지·차단) → 로그인 시각 기록 → 세션 토큰 발급 → 게이트웨이 주소 응답. 두 번째 수단을 구현할 때 `GuestLoginService`에서 이 부분을 공용 클래스로 분리하고, 수단별 구현이 이를 재사용합니다.
+- 공통: 계정 상태 확인(탈퇴·정지·차단) → 세션 토큰 발급 → 로그인 시각 기록 → 게이트웨이 주소 응답. 상태 확인·세션 발급·신규 계정 보상 삭제는 `Auth/LoginFinalizer`에 있고, 수단별 서비스(`GuestLoginService`, `PasswordLoginService` …)가 이를 재사용합니다. 저장소는 `(provider, subject)`로 로그인 수단을 다룹니다(`IAccountRepository`).
+- 아이디/비밀번호 수단의 가입(없으면 생성)·정책·잠금·연동 규칙은 [ADR 0005](docs/adr/0005-password-login.md)를 따릅니다.
+- 인증이 필요한 요청(계정 연동 등)은 `Authorization: Bearer <session_token>`으로 받고, `SessionAuthenticationHandler`(스킴 `Session`)가 검증합니다. 엔드포인트에는 `.RequireAuthorization()`을 붙이고 account_id는 `SessionAuthentication.GetAccountId(user)`로 읽습니다.
 
 ### 1.4 메시지 큐 도입 기준
 
@@ -205,7 +207,7 @@ my-game-server/
 - 로그인 엔드포인트에는 ASP.NET Core 내장 레이트 리미터(`Microsoft.AspNetCore.RateLimiting`)를 적용합니다.
   - 리밋은 클라이언트 IP별로 셉니다(IPv6는 /64 프리픽스 단위, IPv4-mapped 주소는 IPv4로 정규화). 프록시·로드밸런서 뒤에서는 `ForwardedHeaders` 설정으로 X-Forwarded-For에서 실제 IP를 복원하고, 신뢰할 프록시 네트워크(`KnownNetworks`)만 받아들입니다. 그렇지 않으면 모든 요청이 프록시 IP 하나로 묶여 리밋이 서비스 전체 한도가 됩니다.
 - 호스팅: DI + `ILogger` 구조화 로깅, 설정은 `IOptions<T>`, 헬스체크(`/healthz`)를 제공합니다.
-- 주요 라이브러리: `Google.Protobuf` + `Grpc.Tools`(빌드 시 proto 생성), `Npgsql` + `Dapper`(ADR 0004), `StackExchange.Redis`. (예정: `Grpc.AspNetCore`)
+- 주요 라이브러리: `Google.Protobuf` + `Grpc.Tools`(빌드 시 proto 생성), `Npgsql` + `Dapper`(ADR 0004), `StackExchange.Redis`, `Isopoh.Cryptography.Argon2`(비밀번호 Argon2id 해시, ADR 0005). (예정: `Grpc.AspNetCore`)
 - 테스트: **xUnit v3** + `Microsoft.AspNetCore.Mvc.Testing`(`WebApplicationFactory`)로 엔드포인트 테스트, `tests/<Project>.Tests`.
   - DB·Valkey가 필요한 통합 테스트는 Testcontainers 팩토리(`DataStoreLoginServerFactory`)를 쓰고 클래스에 `[Trait("Category", "Integration")]`을 붙입니다(ADR 0004).
   - 러너는 Microsoft.Testing.Platform(MTP)입니다(`global.json`의 `test.runner`). 테스트 프로젝트는 `<OutputType>Exe</OutputType>`이며 `Microsoft.NET.Test.Sdk`/`xunit.runner.visualstudio`(VSTest용)는 추가하지 않습니다.
@@ -314,7 +316,9 @@ dotnet run --project tools/dummy-client/src/DummyClient -- --profile alice  # �
 dotnet run --project tools/dummy-client/src/DummyClient -- --scenario guest-login --count 5 --concurrency 3
 dotnet run --project tools/dummy-client/src/DummyClient -- --help
 ```
-- 대화형 명령은 `help`로 확인합니다(`login guest [--new] [--no-terms] [--marketing]`, `status`, `guest show`, `guest forget`, `logout`).
+- 대화형 명령은 `help`로 확인합니다(`login guest [--new] [--no-terms] [--marketing]`, `login password <아이디> [--no-terms] [--marketing]`, `link password <아이디>`, `status`, `guest show`, `guest forget`, `logout`).
+- 비밀번호는 명령 인자가 아니라 프롬프트로 받습니다(터미널에서는 화면에 표시하지 않음). 입력을 파이프로 넣으면 명령 다음 줄을 비밀번호로 읽습니다. 비밀번호는 로컬에 저장하지 않습니다.
+- `login password`는 서버에 그 아이디의 계정이 없으면 새 계정을 만듭니다(ADR 0005). 같은 아이디로 비밀번호를 연속 5회 틀리면(local 기본값) 15분 동안 `IdentityLocked`(403)가 납니다.
 - 자격 증명 파일은 잠그지 않습니다. 대화형 모드를 여러 개 동시에 띄워 동시에 새 게스트를 만들면 한쪽 저장이 사라질 수 있으니, 그럴 때는 `--credentials-file`을 따로 줍니다.
 - 시나리오 봇은 게스트를 메모리에만 보관하고 자격 증명 파일에 쓰지 않습니다. 종료 코드: 0 성공, 1 실패 단계 있음(Ctrl+C 취소 포함), 2 잘못된 인자.
 - Ctrl+C: 대화형 모드에서 명령 실행 중이면 그 명령만 취소하고 셸로 돌아오며(새 게스트 비밀값 저장은 끝까지 마침), 입력 대기 중이면 종료합니다. 시나리오 모드는 그때까지 끝난 단계만 요약하고 종료합니다. 취소가 끝나지 않으면 Ctrl+C를 한 번 더 눌러 강제로 끝냅니다(새 게스트 비밀값을 저장하는 중이면 저장이 끝날 때까지 미룹니다). 서버가 게스트를 만든 뒤 응답을 받는 도중에 취소하면 그 게스트는 비밀값 없이 서버에만 남습니다.

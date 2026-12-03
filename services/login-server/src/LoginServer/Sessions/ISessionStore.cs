@@ -5,4 +5,7 @@ public interface ISessionStore
 {
     /// <summary>토큰 → account_id 매핑을 TTL과 함께 저장한다.</summary>
     Task CreateAsync(string token, long accountId, TimeSpan ttl, CancellationToken cancellationToken);
+
+    /// <summary>토큰에 연결된 account_id. 없거나 만료됐으면 null.</summary>
+    Task<long?> FindAccountIdAsync(string token, CancellationToken cancellationToken);
 }
