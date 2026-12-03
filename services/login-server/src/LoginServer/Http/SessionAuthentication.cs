@@ -10,7 +10,7 @@ namespace MyGame.LoginServer.Http;
 
 /// <summary>
 /// 세션 토큰 인증 (ADR 0003 "연동은 인증된 HTTP 요청"). <c>Authorization: Bearer &lt;session_token&gt;</c> 헤더의 토큰을
-/// Valkey에서 찾아 account_id를 사용자 정보(클레임)로 넣는다. 엔드포인트는 <c>RequireAuthorization()</c>으로 이 인증을 요구한다.
+/// Valkey에서 찾아 account_id를 사용자 정보(클레임)로 넣는다. 엔드포인트는 <see cref="RequireSession{TBuilder}"/>으로 이 인증을 요구한다.
 /// </summary>
 public static class SessionAuthentication
 {
@@ -22,7 +22,7 @@ public static class SessionAuthentication
     /// <summary>
     /// 기본 스킴으로 등록하지 않는다. 기본 스킴이면 인증 미들웨어가 모든 요청(헬스체크, 인증이 필요 없는 로그인 포함)에서
     /// 핸들러를 실행해, Authorization 헤더가 섞여 오면 Valkey를 조회하고 Valkey 장애 시 로그인까지 500이 된다.
-    /// 인증이 필요한 엔드포인트만 <see cref="RequireSession"/>으로 이 스킴을 지정한다.
+    /// 인증이 필요한 엔드포인트만 <see cref="RequireSession{TBuilder}"/>으로 이 스킴을 지정한다.
     /// </summary>
     public static IServiceCollection AddSessionAuthentication(this IServiceCollection services)
     {
@@ -40,7 +40,7 @@ public static class SessionAuthentication
         where TBuilder : IEndpointConventionBuilder =>
         builder.RequireAuthorization(policy => policy.AddAuthenticationSchemes(Scheme).RequireAuthenticatedUser());
 
-    /// <summary>인증을 통과한 요청의 account_id. <c>RequireAuthorization()</c>이 붙은 엔드포인트에서만 부른다.</summary>
+    /// <summary>인증을 통과한 요청의 account_id. <see cref="RequireSession{TBuilder}"/>이 붙은 엔드포인트에서만 부른다.</summary>
     public static long GetAccountId(ClaimsPrincipal user) =>
         long.Parse(
             user.FindFirstValue(AccountIdClaim) ?? throw new InvalidOperationException("인증되지 않은 요청입니다."),

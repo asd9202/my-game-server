@@ -14,12 +14,13 @@ public sealed class LinkPasswordServiceTests
     private static readonly DateTimeOffset _now = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
 
     private readonly FakeAccountRepository _accounts = new();
+    private readonly FakePasswordHasher _hasher = new();
     private readonly LinkPasswordService _service;
 
     public LinkPasswordServiceTests()
     {
         _service = new LinkPasswordService(
-            _accounts, new FakePasswordHasher(), new FixedTimeProvider(_now), NullLogger<LinkPasswordService>.Instance);
+            _accounts, _hasher, new FixedTimeProvider(_now), NullLogger<LinkPasswordService>.Instance);
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -50,14 +51,42 @@ public sealed class LinkPasswordServiceTests
     [InlineData(LinkIdentityResult.SubjectTaken, ErrorCode.IdentityAlreadyLinked)]
     [InlineData(LinkIdentityResult.ProviderAlreadyLinked, ErrorCode.ProviderAlreadyLinked)]
     [InlineData(LinkIdentityResult.AccountNotFound, ErrorCode.Unauthenticated)]
-    public async Task RepositoryConflict_MapsToErrorCode(LinkIdentityResult repositoryResult, ErrorCode expected)
+    public async Task InsertConflictAfterPreCheck_MapsToErrorCode(LinkIdentityResult repositoryResult, ErrorCode expected)
     {
+        // 사전 확인은 통과했지만 그 사이 다른 요청이 먼저 연동해 삽입이 제약에 걸린 상황.
         _accounts.LinkResultOverride = repositoryResult;
 
         var result = await LinkAsync("alice", Password);
 
         Assert.Equal(expected, result.Error);
         Assert.Null(result.Response);
+    }
+
+    [Theory]
+    [InlineData(LinkIdentityResult.SubjectTaken, ErrorCode.IdentityAlreadyLinked)]
+    [InlineData(LinkIdentityResult.ProviderAlreadyLinked, ErrorCode.ProviderAlreadyLinked)]
+    [InlineData(LinkIdentityResult.AccountNotFound, ErrorCode.Unauthenticated)]
+    public async Task PreCheckRejects_WithoutHashingOrInserting(LinkIdentityResult checkResult, ErrorCode expected)
+    {
+        _accounts.CheckLinkResultOverride = checkResult;
+
+        var result = await LinkAsync("alice", Password);
+
+        Assert.Equal(expected, result.Error);
+        // 거절될 요청에는 Argon2id 비용을 쓰지 않는다.
+        Assert.Equal(0, _hasher.HashCalls);
+        Assert.Equal(0, _accounts.LinkCalls);
+    }
+
+    [Fact]
+    public async Task UsernameOwnedByAnotherAccount_IsRejectedWithoutHashing()
+    {
+        _accounts.Add(IdentityProvider.Password, "alice", FakePasswordHasher.HashOf("other"));
+
+        var result = await LinkAsync("alice", Password);
+
+        Assert.Equal(ErrorCode.IdentityAlreadyLinked, result.Error);
+        Assert.Equal(0, _hasher.HashCalls);
     }
 
     private Task<AuthResult<LinkPasswordResponse>> LinkAsync(string username, string password) =>

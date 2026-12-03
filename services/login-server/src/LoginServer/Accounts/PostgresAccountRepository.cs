@@ -69,6 +69,20 @@ public sealed class PostgresAccountRepository(NpgsqlDataSource dataSource) : IAc
           AND (status = 1 OR (status = 2 AND suspended_until <= @Now))
         """;
 
+    // LinkIdentitySql이 실패하는 세 가지 조건을 한 번의 왕복으로 미리 본다. 계정 조건은 LinkIdentitySql과 같은 규칙이다.
+    private const string CheckLinkSql = """
+        SELECT
+            EXISTS (
+                SELECT 1 FROM accounts
+                WHERE account_id = @AccountId AND deleted_at IS NULL
+                  AND (status = 1 OR (status = 2 AND suspended_until <= @Now))
+            ) AS is_account_linkable,
+            EXISTS (
+                SELECT 1 FROM account_identities WHERE account_id = @AccountId AND provider = @Provider
+            ) AS has_provider,
+            (SELECT account_id FROM account_identities WHERE provider = @Provider AND provider_subject = @Subject) AS subject_owner_id
+        """;
+
     private const string FindIdentityOwnerSql = """
         SELECT account_id FROM account_identities WHERE provider = @Provider AND provider_subject = @Subject
         """;
@@ -165,6 +179,30 @@ public sealed class PostgresAccountRepository(NpgsqlDataSource dataSource) : IAc
             cancellationToken: cancellationToken)) ?? false;
     }
 
+    public async Task<LinkIdentityResult> CheckLinkAsync(
+        long accountId, IdentityProvider provider, string subject, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        var row = await connection.QuerySingleAsync<LinkCheckRow>(new CommandDefinition(
+            CheckLinkSql,
+            new { AccountId = accountId, Provider = (short)provider, Subject = subject, Now = now },
+            cancellationToken: cancellationToken));
+
+        // 판정 순서를 LinkIdentityAsync와 맞춘다: 계정 조건(0행 삽입) → PK(아이디 소유자) → 계정별 수단 유니크.
+        // 순서가 다르면 같은 요청이 사전 확인과 실제 연동에서 다른 에러 코드를 받을 수 있다.
+        if (!row.IsAccountLinkable)
+        {
+            return LinkIdentityResult.AccountNotFound;
+        }
+
+        if (row.SubjectOwnerId is { } ownerId)
+        {
+            return ownerId == accountId ? LinkIdentityResult.ProviderAlreadyLinked : LinkIdentityResult.SubjectTaken;
+        }
+
+        return row.HasProvider ? LinkIdentityResult.ProviderAlreadyLinked : LinkIdentityResult.Linked;
+    }
+
     public async Task<LinkIdentityResult> LinkIdentityAsync(
         long accountId,
         IdentityProvider provider,
@@ -219,5 +257,12 @@ public sealed class PostgresAccountRepository(NpgsqlDataSource dataSource) : IAc
         public short Status { get; init; }
         public DateTime? SuspendedUntil { get; init; }
         public DateTime? DeletedAt { get; init; }
+    }
+
+    private sealed class LinkCheckRow
+    {
+        public bool IsAccountLinkable { get; init; }
+        public bool HasProvider { get; init; }
+        public long? SubjectOwnerId { get; init; }
     }
 }

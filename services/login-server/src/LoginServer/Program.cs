@@ -52,6 +52,10 @@ builder.Services.AddOptions<PasswordLoginOptions>()
     .BindConfiguration(PasswordLoginOptions.SectionName)
     .Validate(o => o.MaxFailedAttempts > 0 && o.LockoutSeconds > 0, $"{PasswordLoginOptions.SectionName} 의 MaxFailedAttempts, LockoutSeconds 는 0 보다 커야 합니다.")
     .ValidateOnStart();
+builder.Services.AddOptions<PasswordHashingOptions>()
+    .BindConfiguration(PasswordHashingOptions.SectionName)
+    .Validate(o => o.MaxConcurrency > 0, $"{PasswordHashingOptions.SectionName}:{nameof(PasswordHashingOptions.MaxConcurrency)} 는 0 보다 커야 합니다.")
+    .ValidateOnStart();
 
 // NpgsqlDataSource는 커넥션 풀을 가진 앱 전체 공용 객체다. 만들 때는 접속하지 않고 첫 쿼리 때 연결한다.
 builder.Services.AddSingleton(sp =>

@@ -30,5 +30,8 @@
   "PasswordLogin": {
     "MaxFailedAttempts": 5,
     "LockoutSeconds": 900
+  },
+  "PasswordHashing": {
+    "MaxConcurrency": 4
   }
 }

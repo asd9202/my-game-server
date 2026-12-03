@@ -48,6 +48,14 @@ public interface IAccountRepository
         CancellationToken cancellationToken);
 
     /// <summary>
+    /// 연동하기 전에 결과를 미리 판정한다. 연동할 수 있으면 <see cref="LinkIdentityResult.Linked"/>(아무것도 쓰지 않음),
+    /// 아니면 <see cref="LinkIdentityAsync"/>가 돌려줄 것과 같은 거절 사유. 비싼 해시 계산 전에 거절할 요청을 걸러 내는 용도이며,
+    /// 이 조회와 실제 연동 사이에 상태가 바뀔 수 있으므로 최종 판정은 <see cref="LinkIdentityAsync"/>가 한다.
+    /// </summary>
+    Task<LinkIdentityResult> CheckLinkAsync(
+        long accountId, IdentityProvider provider, string subject, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>
     /// 기존 계정에 로그인 수단을 추가한다(연동). 충돌은 DB 제약 위반으로 판정한다(ADR 0003).
     /// 계정이 탈퇴했거나 로그인할 수 없는 상태(정지 중·차단)면 <see cref="LinkIdentityResult.AccountNotFound"/>.
     /// </summary>

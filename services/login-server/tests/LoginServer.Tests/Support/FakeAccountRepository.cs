@@ -1,4 +1,6 @@
 using MyGame.LoginServer.Accounts;
+using MyGame.LoginServer.Auth;
+using MyGame.Protocol.Common.V1;
 
 namespace MyGame.LoginServer.Tests.Support;
 
@@ -23,7 +25,14 @@ internal sealed class FakeAccountRepository : IAccountRepository
     /// <summary>다음 Create 호출 직전에 실행된다. 동시 요청이 먼저 계정을 만든 상황을 흉내 낼 때 쓴다.</summary>
     public Action? BeforeCreate { get; set; }
 
+    /// <summary>Create가 중복으로 실패하기 직전에 실행된다. 먼저 만든 계정이 보상 삭제로 사라진 상황을 흉내 낼 때 쓴다.</summary>
+    public Action? OnDuplicate { get; set; }
+
     public LinkIdentityResult? LinkResultOverride { get; set; }
+
+    public int LinkCalls { get; private set; }
+
+    public void Remove(IdentityProvider provider, string subject) => _identities.Remove((provider, subject));
 
     public long Add(
         IdentityProvider provider,
@@ -52,6 +61,7 @@ internal sealed class FakeAccountRepository : IAccountRepository
 
         if (_identities.ContainsKey((provider, subject)))
         {
+            OnDuplicate?.Invoke();
             return Task.FromException<long>(new DuplicateIdentityException(new InvalidOperationException("duplicate")));
         }
 
@@ -104,9 +114,41 @@ internal sealed class FakeAccountRepository : IAccountRepository
         return Task.FromResult(locked);
     }
 
+    /// <summary>사전 확인 결과를 바꾼다. null이면 저장된 로그인 수단으로 판정한다.</summary>
+    public LinkIdentityResult? CheckLinkResultOverride { get; set; }
+
+    public Task<LinkIdentityResult> CheckLinkAsync(
+        long accountId, IdentityProvider provider, string subject, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (CheckLinkResultOverride is { } overridden)
+        {
+            return Task.FromResult(overridden);
+        }
+
+        // 계정 상태는 로그인 수단 행마다 들고 있으므로, 이 계정의 행이 있으면 그 상태로 본다(PostgresAccountRepository와 같은 규칙).
+        var own = _identities.Where(kv => kv.Value.AccountId == accountId).ToList();
+        if (own.Count > 0 && (own[0].Value.DeletedAt is not null || IsLoginBlocked(own[0].Value, now)))
+        {
+            return Task.FromResult(LinkIdentityResult.AccountNotFound);
+        }
+
+        if (Get(provider, subject) is { } owner)
+        {
+            return Task.FromResult(owner.AccountId == accountId ? LinkIdentityResult.ProviderAlreadyLinked : LinkIdentityResult.SubjectTaken);
+        }
+
+        return Task.FromResult(own.Any(kv => kv.Key.Item1 == provider)
+            ? LinkIdentityResult.ProviderAlreadyLinked
+            : LinkIdentityResult.Linked);
+    }
+
+    private static bool IsLoginBlocked(AccountIdentity identity, DateTimeOffset now) =>
+        LoginFinalizer.CheckStatus(identity, now) != ErrorCode.Unspecified;
+
     public Task<LinkIdentityResult> LinkIdentityAsync(
         long accountId, IdentityProvider provider, string subject, string credentialHash, DateTimeOffset now, CancellationToken cancellationToken)
     {
+        LinkCalls++;
         if (LinkResultOverride is { } overridden)
         {
             return Task.FromResult(overridden);

@@ -29,9 +29,17 @@ public sealed partial class LinkPasswordService(
             return AuthResult<LinkPasswordResponse>.Failure(ErrorCode.InvalidPassword);
         }
 
-        // 충돌 여부를 먼저 조회하지 않고 바로 삽입한다. 동시에 같은 아이디로 연동해도 DB 제약이 하나만 통과시킨다(ADR 0003).
-        var result = await accounts.LinkIdentityAsync(
-            accountId, IdentityProvider.Password, username, hasher.Hash(request.Password), timeProvider.GetUtcNow(), cancellationToken);
+        var now = timeProvider.GetUtcNow();
+        // 해시(Argon2id)는 비싸므로, 거절될 요청(이미 연동됨·아이디 사용 중·계정 상태)은 조회 한 번으로 먼저 걸러 낸다.
+        var result = await accounts.CheckLinkAsync(accountId, IdentityProvider.Password, username, now, cancellationToken);
+        if (result == LinkIdentityResult.Linked)
+        {
+            // 사전 확인과 삽입 사이에 상태가 바뀔 수 있으므로 최종 판정은 삽입이 한다. 동시에 같은 아이디로 연동해도
+            // DB 제약이 하나만 통과시킨다(ADR 0003).
+            var credentialHash = await hasher.HashAsync(request.Password, cancellationToken);
+            result = await accounts.LinkIdentityAsync(
+                accountId, IdentityProvider.Password, username, credentialHash, now, cancellationToken);
+        }
 
         var error = result switch
         {

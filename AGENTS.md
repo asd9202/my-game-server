@@ -69,7 +69,7 @@
 - 수단별: 요청 메시지, 로그인 수단 조회·검증, 계정 생성 여부, 해시·잠금·레이트 리밋 정책.
 - 공통: 계정 상태 확인(탈퇴·정지·차단) → 세션 토큰 발급 → 로그인 시각 기록 → 게이트웨이 주소 응답. 상태 확인·세션 발급·신규 계정 보상 삭제는 `Auth/LoginFinalizer`에 있고, 수단별 서비스(`GuestLoginService`, `PasswordLoginService` …)가 이를 재사용합니다. 저장소는 `(provider, subject)`로 로그인 수단을 다룹니다(`IAccountRepository`).
 - 아이디/비밀번호 수단의 가입(없으면 생성)·정책·잠금·연동 규칙은 [ADR 0005](docs/adr/0005-password-login.md)를 따릅니다.
-- 인증이 필요한 요청(계정 연동 등)은 `Authorization: Bearer <session_token>`으로 받고, `SessionAuthenticationHandler`(스킴 `Session`)가 검증합니다. 엔드포인트에는 `.RequireAuthorization()`을 붙이고 account_id는 `SessionAuthentication.GetAccountId(user)`로 읽습니다.
+- 인증이 필요한 요청(계정 연동 등)은 `Authorization: Bearer <session_token>`으로 받고, `SessionAuthenticationHandler`(스킴 `Session`)가 검증합니다. 엔드포인트에는 `.RequireSession()`을 붙이고(`Session`은 기본 스킴이 아니라서 스킴 없는 `.RequireAuthorization()`만 붙이면 401이 아니라 500이 납니다) account_id는 `SessionAuthentication.GetAccountId(user)`로 읽습니다.
 
 ### 1.4 메시지 큐 도입 기준
 

@@ -196,14 +196,17 @@ public sealed class PasswordLoginServiceTests
     }
 
     [Fact]
-    public async Task DeletedAccount_IsInvalidCredentialsWithoutVerify()
+    public async Task DeletedAccount_IsInvalidCredentials_AfterDecoyVerify()
     {
         AddUser(deletedAt: _now.AddDays(-1));
 
         var result = await LoginAsync(Username, Password, agreeTerms: true);
 
         Assert.Equal(ErrorCode.InvalidCredentials, result.Error);
-        Assert.Equal(0, _hasher.VerifyCalls);
+        // 맞는 비밀번호여도 거절하지만, 활성 계정과 응답 시간이 같도록 허수 해시로 검증을 한 번 한다.
+        Assert.Equal(1, _hasher.VerifyCalls);
+        // 탈퇴 계정은 잠금 대상이 아니므로 실패를 기록하지 않는다.
+        Assert.Empty(_accounts.RecordedFailures);
         // 탈퇴한 아이디로 새 계정을 만들지 않는다.
         Assert.Empty(_accounts.Created);
     }
@@ -252,6 +255,40 @@ public sealed class PasswordLoginServiceTests
 
         Assert.Equal(ErrorCode.InvalidCredentials, result.Error);
         Assert.Empty(_sessions.Created);
+    }
+
+    [Fact]
+    public async Task ConcurrentCreate_FirstAccountRolledBack_RetriesAndCreates()
+    {
+        // 조회 직후 다른 요청이 먼저 계정을 만들었다가, 세션 발급 실패로 보상 삭제까지 끝낸 상황.
+        _accounts.BeforeCreate = () => AddUser();
+        _accounts.OnDuplicate = () => _accounts.Remove(IdentityProvider.Password, Username);
+
+        var result = await LoginAsync(Username, Password, agreeTerms: true);
+
+        var response = Assert.IsType<PasswordLoginResponse>(result.Response);
+        Assert.True(response.IsNewAccount);
+        var created = Assert.Single(_accounts.Created);
+        Assert.Equal(created.AccountId, Assert.Single(_sessions.Created).AccountId);
+        // 해시는 재시도해도 한 번만 계산한다.
+        Assert.Equal(1, _hasher.HashCalls);
+    }
+
+    [Fact]
+    public async Task ConcurrentCreate_RolledBackEveryTime_GivesUpAfterRetry()
+    {
+        // 생성할 때마다 같은 일이 반복되면(세션 저장소 장애가 계속되는 경우) 무한히 재시도하지 않는다.
+        _accounts.OnDuplicate = () => _accounts.Remove(IdentityProvider.Password, Username);
+        _accounts.BeforeCreate = AddUserBeforeEveryCreate;
+
+        await Assert.ThrowsAsync<DuplicateIdentityException>(() => LoginAsync(Username, Password, agreeTerms: true));
+        Assert.Empty(_accounts.Created);
+
+        void AddUserBeforeEveryCreate()
+        {
+            AddUser();
+            _accounts.BeforeCreate = AddUserBeforeEveryCreate;
+        }
     }
 
     [Fact]
