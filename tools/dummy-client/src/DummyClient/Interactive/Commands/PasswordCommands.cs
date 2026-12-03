@@ -74,7 +74,7 @@ public sealed class LinkPasswordCommand : ICommand
         if (!context.Session.IsLoggedIn)
         {
             // 서버에 보내도 401일 뿐이므로 먼저 알려 준다.
-            await context.Output.WriteLineAsync("로그인하지 않았거나 세션이 만료됐습니다. 먼저 로그인하세요(예: login guest).");
+            await WriteNotLoggedInAsync(context);
             return;
         }
 
@@ -82,6 +82,14 @@ public sealed class LinkPasswordCommand : ICommand
         if (password is null)
         {
             await context.Output.WriteLineAsync("비밀번호를 입력받지 못해 취소했습니다.");
+            return;
+        }
+
+        // 비밀번호를 입력하는 동안 세션이 만료될 수 있다. 그대로 부르면 LinkPasswordAsync가 예외를 던져 셸이 종료되므로 다시 확인한다.
+        // 이 확인과 LinkPasswordAsync 안의 확인 사이에는 await가 없어 그 틈에 만료 판정이 바뀌지 않는다.
+        if (!context.Session.IsLoggedIn)
+        {
+            await WriteNotLoggedInAsync(context);
             return;
         }
 
@@ -104,6 +112,9 @@ public sealed class LinkPasswordCommand : ICommand
             await context.Output.WriteLineAsync(hint);
         }
     }
+
+    private static Task WriteNotLoggedInAsync(CommandContext context) =>
+        context.Output.WriteLineAsync("로그인하지 않았거나 세션이 만료됐습니다. 먼저 로그인하세요(예: login guest).");
 }
 
 /// <summary>첫 인자는 아이디, 나머지는 허용된 플래그인 명령의 인자 해석.</summary>

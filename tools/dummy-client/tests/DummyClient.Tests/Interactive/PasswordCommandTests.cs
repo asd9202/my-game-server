@@ -125,6 +125,26 @@ public sealed class PasswordCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task LinkPassword_SessionExpiresWhilePrompting_TellsToLogInAgainWithoutCrashing()
+    {
+        var clock = new ManualTimeProvider(FakeLoginServer.SessionExpiresAt.AddHours(-1));
+        var session = new ClientSession(new LoginApiClient(_http), new InMemoryGuestCredentialStore(), "tester", clock);
+        using var output = new StringWriter();
+        using var input = new StringReader(string.Join('\n', "login guest", "link password alice", Password, "status", "exit"));
+        // 비밀번호를 입력하는 동안 세션 만료 시각이 지나간 상황을 만든다.
+        var prompt = new ClockAdvancingSecretPrompt(new LineSecretPrompt(input), clock, FakeLoginServer.SessionExpiresAt.AddSeconds(1));
+        var shell = new InteractiveShell(CommandRegistry.CreateDefault(), new CommandContext(session, output, prompt), input);
+
+        await shell.RunAsync(Ct);
+
+        var text = output.ToString();
+        Assert.Contains("먼저 로그인하세요", text, StringComparison.Ordinal);
+        // 셸이 끝나지 않고 다음 명령(status)까지 실행했는지 확인한다.
+        Assert.Contains("세션 만료됨", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(_server.Requests, r => r.Path == LoginApiPaths.LinkPassword);
+    }
+
+    [Fact]
     public async Task PasswordInputEnds_CancelsWithoutRequest()
     {
         var output = await RunAsync("login password alice");
