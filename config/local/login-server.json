@@ -26,5 +26,13 @@
   },
   "ForwardedHeaders": {
     "Enabled": false
+  },
+  "PasswordLogin": {
+    "MaxFailedAttempts": 5,
+    "LockoutSeconds": 900
+  },
+  "PasswordHashing": {
+    "MaxConcurrency": 4,
+    "MaxQueueWaitMilliseconds": 2000
   }
 }

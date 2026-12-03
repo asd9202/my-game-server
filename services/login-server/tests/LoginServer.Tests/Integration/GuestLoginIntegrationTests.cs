@@ -112,13 +112,13 @@ public sealed class GuestLoginIntegrationTests(DataStoreLoginServerFactory facto
         var created = await CreateGuestAsync(client);
         await using var dataSource = NpgsqlDataSource.Create(factory.PostgresConnectionString);
         var repository = new PostgresAccountRepository(dataSource);
-        var identity = await repository.FindGuestAsync(created.GuestId, Ct);
+        var identity = await repository.FindIdentityAsync(IdentityProvider.Guest, created.GuestId, Ct);
         Assert.NotNull(identity);
 
         await repository.DeleteUnusedAccountAsync(identity.AccountId, Ct);
 
         // 로그인 수단은 FK ON DELETE CASCADE로 함께 지워져야 한다.
-        Assert.Null(await repository.FindGuestAsync(created.GuestId, Ct));
+        Assert.Null(await repository.FindIdentityAsync(IdentityProvider.Guest, created.GuestId, Ct));
     }
 
     [Fact]

@@ -7,4 +7,6 @@ namespace MyGame.DummyClient.Network;
 public static class LoginApiPaths
 {
     public const string GuestLogin = "v1/auth/guest";
+    public const string PasswordLogin = "v1/auth/password";
+    public const string LinkPassword = "v1/auth/link/password";
 }

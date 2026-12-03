@@ -11,7 +11,7 @@
 
 | 서버 | 역할 | 언어 / 런타임 | 클라이언트 ↔ 서버 | 서버 ↔ 서버 |
 |---|---|---|---|---|
-| **Login Server** | 계정 생성·인증·연동, 세션 토큰 발급, 게이트웨이 주소 안내 ([ADR 0003](docs/adr/0003-account-creation-and-linking.md)) | ASP.NET Core (.NET 10 / C# 14) | HTTP | gRPC |
+| **Login Server** | 계정 생성·인증(게스트, 아이디/비밀번호)·연동, 세션 토큰 발급, 게이트웨이 주소 안내 ([ADR 0003](docs/adr/0003-account-creation-and-linking.md), [ADR 0005](docs/adr/0005-password-login.md)) | ASP.NET Core (.NET 10 / C# 14) | HTTP | gRPC |
 | **Gateway Server** | 클라이언트 TCP 연결 유지, 토큰 검증, 패킷 라우팅 | C++26 | TCP 소켓 | gRPC, TCP 소켓 |
 | **Chat Server** | 채널/귓속말 등 채팅 처리, 메시지 브로드캐스트 | C++26 | (게이트웨이 경유) | gRPC, TCP 소켓 |
 

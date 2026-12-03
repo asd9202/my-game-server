@@ -24,6 +24,19 @@ enum ErrorCode {
   ERROR_CODE_ACCOUNT_SUSPENDED = 102;
   // 영구 이용 정지된 계정.
   ERROR_CODE_ACCOUNT_BANNED = 103;
+  // 연속 로그인 실패로 이 로그인 수단이 일시적으로 잠김. 잠금이 풀린 뒤 다시 시도한다.
+  ERROR_CODE_IDENTITY_LOCKED = 104;
+  // 연동하려는 로그인 수단(예: 아이디)이 이미 다른 계정에 연결되어 있음. 그 계정으로 로그인하도록 안내한다(ADR 0003).
+  ERROR_CODE_IDENTITY_ALREADY_LINKED = 105;
+  // 현재 계정에 같은 종류의 로그인 수단이 이미 연결되어 있음.
+  ERROR_CODE_PROVIDER_ALREADY_LINKED = 106;
+  // 인증이 필요한 요청에 세션 토큰이 없거나, 만료·무효인 토큰임.
+  ERROR_CODE_UNAUTHENTICATED = 107;
+  // 아이디가 정책에 맞지 않음. 신규 생성·연동은 4~20자 영문 소문자·숫자·밑줄,
+  // 기존 계정 로그인은 저장될 수 있는 형식(1~64자)인지만 검사한다(ADR 0005).
+  ERROR_CODE_INVALID_USERNAME = 108;
+  // 비밀번호 길이가 정책에 맞지 않음. 신규 생성·연동은 8~128자, 기존 계정 로그인은 1~128자(ADR 0005).
+  ERROR_CODE_INVALID_PASSWORD = 109;
 }
 
 // 실패 응답 바디. HTTP 상태 코드와 함께 내려간다.

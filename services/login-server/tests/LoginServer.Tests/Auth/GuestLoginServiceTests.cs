@@ -1,20 +1,18 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using MyGame.LoginServer.Accounts;
 using MyGame.LoginServer.Auth;
-using MyGame.LoginServer.Options;
 using MyGame.LoginServer.Security;
-using MyGame.LoginServer.Sessions;
+using MyGame.LoginServer.Tests.Support;
 using MyGame.Protocol.Common.V1;
 using MyGame.Protocol.Login.V1;
-using MsOptions = Microsoft.Extensions.Options.Options;
 
 namespace MyGame.LoginServer.Tests.Auth;
 
 /// <summary>DB·Valkey 없이 가짜 저장소로 게스트 로그인 판정 로직만 검증한다 (AGENTS.md §6.6).</summary>
 public sealed class GuestLoginServiceTests
 {
-    private const int TtlSeconds = 600;
-    private const string GatewayEndpoint = "localhost:7000";
+    private const int TtlSeconds = LoginServices.TtlSeconds;
+    private const string GatewayEndpoint = LoginServices.GatewayEndpoint;
     private static readonly DateTimeOffset _now = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
 
     private readonly FakeAccountRepository _accounts = new();
@@ -25,10 +23,8 @@ public sealed class GuestLoginServiceTests
     {
         _service = new GuestLoginService(
             _accounts,
-            _sessions,
+            LoginServices.CreateFinalizer(_accounts, _sessions),
             new FixedTimeProvider(_now),
-            MsOptions.Create(new SessionTokenOptions { TtlSeconds = TtlSeconds }),
-            MsOptions.Create(new GatewayOptions { PublicEndpoint = GatewayEndpoint }),
             NullLogger<GuestLoginService>.Instance);
     }
 
@@ -87,7 +83,7 @@ public sealed class GuestLoginServiceTests
     [Fact]
     public async Task ExistingGuest_SessionIssueFails_DoesNotRecordLogin()
     {
-        _accounts.AddGuest("guest-1", "secret-1");
+        AddGuest("guest-1", "secret-1");
         _sessions.FailWith = new InvalidOperationException("valkey down");
 
         await Assert.ThrowsAsync<InvalidOperationException>(
@@ -140,7 +136,7 @@ public sealed class GuestLoginServiceTests
     [Fact]
     public async Task ExistingGuest_CorrectSecret_LogsInAndRecordsLogin()
     {
-        var accountId = _accounts.AddGuest("guest-1", "secret-1");
+        var accountId = AddGuest("guest-1", "secret-1");
 
         var result = await _service.LoginAsync(new GuestLoginRequest { GuestId = "guest-1", GuestSecret = "secret-1" }, Ct);
 
@@ -156,7 +152,7 @@ public sealed class GuestLoginServiceTests
     [Fact]
     public async Task ExistingGuest_WrongSecret_IsInvalidCredentials()
     {
-        _accounts.AddGuest("guest-1", "secret-1");
+        AddGuest("guest-1", "secret-1");
 
         var result = await _service.LoginAsync(new GuestLoginRequest { GuestId = "guest-1", GuestSecret = "wrong" }, Ct);
 
@@ -176,7 +172,7 @@ public sealed class GuestLoginServiceTests
     [Fact]
     public async Task DeletedAccount_IsInvalidCredentials()
     {
-        _accounts.AddGuest("guest-1", "secret-1", deletedAt: _now.AddDays(-1));
+        AddGuest("guest-1", "secret-1", deletedAt: _now.AddDays(-1));
 
         var result = await _service.LoginAsync(new GuestLoginRequest { GuestId = "guest-1", GuestSecret = "secret-1" }, Ct);
 
@@ -186,7 +182,7 @@ public sealed class GuestLoginServiceTests
     [Fact]
     public async Task BannedAccount_IsRejected()
     {
-        _accounts.AddGuest("guest-1", "secret-1", AccountStatus.Banned);
+        AddGuest("guest-1", "secret-1", AccountStatus.Banned);
 
         var result = await _service.LoginAsync(new GuestLoginRequest { GuestId = "guest-1", GuestSecret = "secret-1" }, Ct);
 
@@ -197,7 +193,7 @@ public sealed class GuestLoginServiceTests
     [Fact]
     public async Task SuspendedAccount_BeforeUntil_IsRejected()
     {
-        _accounts.AddGuest("guest-1", "secret-1", AccountStatus.Suspended, suspendedUntil: _now.AddHours(1));
+        AddGuest("guest-1", "secret-1", AccountStatus.Suspended, suspendedUntil: _now.AddHours(1));
 
         var result = await _service.LoginAsync(new GuestLoginRequest { GuestId = "guest-1", GuestSecret = "secret-1" }, Ct);
 
@@ -207,88 +203,18 @@ public sealed class GuestLoginServiceTests
     [Fact]
     public async Task SuspendedAccount_AfterUntil_LogsIn()
     {
-        _accounts.AddGuest("guest-1", "secret-1", AccountStatus.Suspended, suspendedUntil: _now.AddSeconds(-1));
+        AddGuest("guest-1", "secret-1", AccountStatus.Suspended, suspendedUntil: _now.AddSeconds(-1));
 
         var result = await _service.LoginAsync(new GuestLoginRequest { GuestId = "guest-1", GuestSecret = "secret-1" }, Ct);
 
         Assert.NotNull(result.Response);
     }
 
-    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => now;
-    }
-
-    private sealed class FakeAccountRepository : IAccountRepository
-    {
-        private readonly Dictionary<string, GuestIdentity> _guests = [];
-        private long _nextAccountId = 1;
-
-        public List<(long AccountId, string GuestId, string CredentialHash, bool MarketingAgreed)> Created { get; } = [];
-
-        public List<(long AccountId, DateTimeOffset At)> RecordedLogins { get; } = [];
-
-        public List<long> Deleted { get; } = [];
-
-        public Exception? DeleteFailsWith { get; set; }
-
-        public long AddGuest(
-            string guestId,
-            string secret,
-            AccountStatus status = AccountStatus.Active,
-            DateTimeOffset? suspendedUntil = null,
-            DateTimeOffset? deletedAt = null)
-        {
-            var accountId = _nextAccountId++;
-            _guests[guestId] = new GuestIdentity(accountId, GuestSecretHasher.Hash(secret), status, suspendedUntil, deletedAt);
-            return accountId;
-        }
-
-        public Task<long> CreateGuestAccountAsync(
-            string guestId, string credentialHash, DateTimeOffset now, bool marketingAgreed, CancellationToken cancellationToken)
-        {
-            var accountId = _nextAccountId++;
-            _guests[guestId] = new GuestIdentity(accountId, credentialHash, AccountStatus.Active, null, null);
-            Created.Add((accountId, guestId, credentialHash, marketingAgreed));
-            return Task.FromResult(accountId);
-        }
-
-        public Task DeleteUnusedAccountAsync(long accountId, CancellationToken cancellationToken)
-        {
-            if (DeleteFailsWith is not null)
-            {
-                return Task.FromException(DeleteFailsWith);
-            }
-
-            Deleted.Add(accountId);
-            return Task.CompletedTask;
-        }
-
-        public Task<GuestIdentity?> FindGuestAsync(string guestId, CancellationToken cancellationToken) =>
-            Task.FromResult(_guests.GetValueOrDefault(guestId));
-
-        public Task RecordGuestLoginAsync(long accountId, string guestId, DateTimeOffset now, CancellationToken cancellationToken)
-        {
-            RecordedLogins.Add((accountId, now));
-            return Task.CompletedTask;
-        }
-    }
-
-    private sealed class FakeSessionStore : ISessionStore
-    {
-        public List<(string Token, long AccountId, TimeSpan Ttl)> Created { get; } = [];
-
-        public Exception? FailWith { get; set; }
-
-        public Task CreateAsync(string token, long accountId, TimeSpan ttl, CancellationToken cancellationToken)
-        {
-            if (FailWith is not null)
-            {
-                return Task.FromException(FailWith);
-            }
-
-            Created.Add((token, accountId, ttl));
-            return Task.CompletedTask;
-        }
-    }
+    private long AddGuest(
+        string guestId,
+        string secret,
+        AccountStatus status = AccountStatus.Active,
+        DateTimeOffset? suspendedUntil = null,
+        DateTimeOffset? deletedAt = null) =>
+        _accounts.Add(IdentityProvider.Guest, guestId, GuestSecretHasher.Hash(secret), status, suspendedUntil, deletedAt);
 }
